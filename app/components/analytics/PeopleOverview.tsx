@@ -42,7 +42,9 @@ type PersonRow = {
   windows: Partial<Record<WindowKey, { reads: number; returning: boolean }>>;
 };
 
-type Overview = { time_zone: string; windows: WindowRow[]; days?: DayRow[]; people: PersonRow[] };
+export type PeopleWindowTotals = { key: string; users: number; accounts: number; guests: number };
+
+type Overview = { time_zone: string; windows: WindowRow[]; more_windows?: PeopleWindowTotals[]; days?: DayRow[]; people: PersonRow[] };
 
 const COLORS = {
   card: '#FFFDF9', text: '#302C27', muted: '#7E766C', border: '#E3DACB', green: '#5F7D4D', greenSoft: '#E7F0DF',
@@ -65,7 +67,7 @@ const plural = (count: number, word: string) => `${count} ${word}${count === 1 ?
 // Who is using Praxis: real users, new vs returning and reads for each period, plus the people
 // behind them. Tapping a period filters the list; tapping a day opens that day's people (Ayuka's pick A,
 // 2026-11-03). Same analytics_people_overview numbers as the website.
-export function PeopleOverview({ outsideOnly, onSettled, onTeamChanged }: { outsideOnly: boolean; onSettled: () => void; onTeamChanged: () => void }) {
+export function PeopleOverview({ outsideOnly, onSettled, onTeamChanged, onTotals }: { outsideOnly: boolean; onSettled: () => void; onTeamChanged: () => void; onTotals?: (totals: PeopleWindowTotals[]) => void }) {
   const [data, setData] = useState<Overview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<WindowKey>('days7');
@@ -80,8 +82,16 @@ export function PeopleOverview({ outsideOnly, onSettled, onTeamChanged }: { outs
     // A cold database can push the first call past the 8s limit; the second runs warm (~0.4s).
     if (rpcError?.message.includes('statement timeout')) ({ data: result, error: rpcError } = await call());
     if (rpcError) setError(rpcError.message);
-    else setData(result as Overview);
-  }, [outsideOnly]);
+    else {
+      const overview = result as Overview;
+      setData(overview);
+      // Unique people for the dashboard's window pills (7D from windows, 28D / 90D / All time from more_windows).
+      onTotals?.([
+        ...(overview.windows.filter((row) => row.key === 'days7') as unknown as PeopleWindowTotals[]),
+        ...(overview.more_windows ?? []),
+      ]);
+    }
+  }, [outsideOnly, onTotals]);
 
   useEffect(() => {
     setData(null);

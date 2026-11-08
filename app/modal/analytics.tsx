@@ -8,13 +8,15 @@ import { Ionicons } from '@expo/vector-icons';
 import Svg, { Polyline } from 'react-native-svg';
 
 import { ErrorBoundary } from '../components/ErrorBoundary';
-import { PeopleOverview } from '../components/analytics/PeopleOverview';
+import { NotificationsTab } from '../components/analytics/NotificationsTab';
+import { PeopleOverview, type PeopleWindowTotals } from '../components/analytics/PeopleOverview';
 import { useAuth } from '../context/AuthContext';
 import { isAnalyticsAdmin } from '../lib/analyticsAccess';
 import { supabase } from '../services/supabase';
 
 type Timeframe = '7' | '28' | '90' | 'all';
 type Grain = 'daily' | 'weekly' | 'monthly';
+type Tab = 'dashboard' | 'notifications';
 
 type DailyRow = {
   day: string;
@@ -81,6 +83,8 @@ const TIMEFRAMES: { value: Timeframe; label: string; days: number | null }[] = [
   { value: '7', label: '7D', days: 7 }, { value: '28', label: '28D', days: 28 },
   { value: '90', label: '90D', days: 90 }, { value: 'all', label: 'All time', days: null },
 ];
+// Window pill -> analytics_people_overview window key for the Unique People tile.
+const PEOPLE_WINDOW: Record<Timeframe, string> = { '7': 'days7', '28': 'days28', '90': 'days90', all: 'all' };
 
 const number = (value: number | null | undefined) => Number(value ?? 0);
 const count = (value: number | null | undefined) => new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(number(value));
@@ -151,6 +155,9 @@ export default function AnalyticsScreen() {
 
 function AnalyticsDashboard() {
   const { user, loading: authLoading } = useAuth();
+  const [tab, setTab] = useState<Tab>('dashboard');
+  const [notificationsRefresh, setNotificationsRefresh] = useState(0);
+  const [peopleTotals, setPeopleTotals] = useState<PeopleWindowTotals[]>([]);
   const [timeframe, setTimeframe] = useState<Timeframe>('28');
   // On by default: team accounts, test devices and deleted accounts are left out of every number
   // (the *_outside views, same as the website, 2026-10-31).
@@ -256,6 +263,9 @@ function AnalyticsDashboard() {
       signups: overview.signups - prev.reduce((sum, row) => sum + number(row.new_signups), 0),
     };
   }, [actorDays, aggregates, cutoff, overview, timeframe]);
+  const uniquePeople = peopleTotals.find((row) => row.key === PEOPLE_WINDOW[timeframe]);
+  const refresh = () => (tab === 'notifications' ? setNotificationsRefresh((n) => n + 1) : void loadDashboard());
+  const windowPills = <View style={s.controls}><Text style={s.controlLabel}>Window</Text><View style={s.pills}>{TIMEFRAMES.map((item) => <TouchableOpacity key={item.value} onPress={() => setTimeframe(item.value)} style={[s.pill, timeframe === item.value && s.pillActive]}><Text style={[s.pillText, timeframe === item.value && s.pillTextActive]}>{item.label}</Text></TouchableOpacity>)}</View></View>;
   const topSources = useMemo(() => {
     const grouped = new Map<string, { source: string; opens: number; reads: number; ai: number }>();
     sources.filter((row) => !cutoff || row.day >= cutoff).forEach((row) => {
@@ -274,19 +284,22 @@ function AnalyticsDashboard() {
 
   return (
     <SafeAreaView style={s.screen}>
-      <ScrollView contentContainerStyle={s.content} refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void loadDashboard()} tintColor={COLORS.green} />}>
-        <View style={s.headerRow}><TouchableOpacity onPress={() => router.back()} style={s.iconButton}><Ionicons name="arrow-back" size={20} color={COLORS.text} /></TouchableOpacity><TouchableOpacity onPress={() => void loadDashboard()} style={s.iconButton} accessibilityLabel="Refresh analytics"><Ionicons name="refresh" size={20} color={COLORS.green} /></TouchableOpacity></View>
+      <ScrollView contentContainerStyle={s.content} refreshControl={<RefreshControl refreshing={tab === 'dashboard' && loading} onRefresh={refresh} tintColor={COLORS.green} />}>
+        <View style={s.headerRow}><TouchableOpacity onPress={() => router.back()} style={s.iconButton}><Ionicons name="arrow-back" size={20} color={COLORS.text} /></TouchableOpacity><TouchableOpacity onPress={refresh} style={s.iconButton} accessibilityLabel="Refresh analytics"><Ionicons name="refresh" size={20} color={COLORS.green} /></TouchableOpacity></View>
         <View style={s.titleRow}><View style={s.titleIcon}><Ionicons name="bar-chart-outline" size={24} color={COLORS.green} /></View><View style={{ flex: 1 }}><Text style={s.title}>Praxis KPI Dashboard</Text><Text style={s.subtitle}>Are users engaging with content, using AI, and exploring multiple perspectives?</Text></View></View>
+        <View style={s.tabs}>{(['dashboard', 'notifications'] as Tab[]).map((item) => <TouchableOpacity key={item} onPress={() => setTab(item)} style={[s.tab, tab === item && s.tabActive]}><Ionicons name={item === 'dashboard' ? 'bar-chart-outline' : 'notifications-outline'} size={15} color={tab === item ? COLORS.text : COLORS.muted} /><Text style={[s.tabText, tab === item && s.tabTextActive]}>{item === 'dashboard' ? 'Dashboard' : 'Notifications'}</Text></TouchableOpacity>)}</View>
+        {tab === 'notifications' ? <>{windowPills}<NotificationsTab days={TIMEFRAMES.find((item) => item.value === timeframe)?.days ?? null} refreshKey={notificationsRefresh} /></> : <>
         <View style={s.controls}><View style={s.switchRow}><Switch value={outsideOnly} onValueChange={(value) => { setOverviewSettled(false); setOutsideOnly(value); }} trackColor={{ true: COLORS.green }} /><View style={{ flex: 1 }}><Text style={s.switchLabel}>Outside people only</Text><Text style={s.freshness}>{outsideOnly ? 'No team, cofounders or test phones' : 'Team and test phones included'}</Text></View></View><Text style={s.freshness}>Freshness: {latestEvent ? new Date(latestEvent).toLocaleString() : 'Collecting data'}</Text></View>
-        {authorized ? <PeopleOverview outsideOnly={outsideOnly} onSettled={() => setOverviewSettled(true)} onTeamChanged={() => void loadDashboard()} /> : null}
+        {authorized ? <PeopleOverview outsideOnly={outsideOnly} onSettled={() => setOverviewSettled(true)} onTeamChanged={() => void loadDashboard()} onTotals={setPeopleTotals} /> : null}
         {error ? <View style={s.error}><Text style={s.errorText}>Dashboard failed to load: {error}</Text></View> : null}
         {loading && !daily.length ? <ActivityIndicator size="large" color={COLORS.green} style={{ marginVertical: 56 }} /> : <>
-          <View style={s.controls}><Text style={s.controlLabel}>Window</Text><View style={s.pills}>{TIMEFRAMES.map((item) => <TouchableOpacity key={item.value} onPress={() => setTimeframe(item.value)} style={[s.pill, timeframe === item.value && s.pillActive]}><Text style={[s.pillText, timeframe === item.value && s.pillTextActive]}>{item.label}</Text></TouchableOpacity>)}</View></View>
-          <View style={s.sectionShell}><Text style={s.sectionTitle}>Aggregate Overview</Text><Text style={s.sectionDescription}>How much total activity happened in this selected window.</Text><View style={s.statGrid}><StatCard label="All Visitors" value={count(overview.users)} detail="Quick visits included" delta={deltas?.users} /><StatCard label="Total Article Opens" value={count(overview.opens)} delta={deltas?.opens} /><StatCard label="Total AI Insights" value={count(overview.ai)} delta={deltas?.ai} /><StatCard label="New Signups" value={count(overview.signups)} delta={deltas?.signups} /><StatCard label="Total Signups" value={count(overview.totalSignups)} /><StatCard label="Impressions" value={count(overview.impressions)} /><StatCard label="Feed Loads" value={count(overview.loads)} /><StatCard label="Loads per User" value={perUser(overview.users ? overview.loads / overview.users : 0)} /></View></View>
+          {windowPills}
+          <View style={s.sectionShell}><Text style={s.sectionTitle}>Aggregate Overview</Text><Text style={s.sectionDescription}>How much total activity happened in this selected window.</Text><View style={s.statGrid}><StatCard label="Unique People" value={uniquePeople ? count(uniquePeople.users) : '–'} detail={`${uniquePeople ? `${count(uniquePeople.accounts)} with account + ${count(uniquePeople.guests)} guests · ` : ''}${count(overview.users)} visits incl. bounces & bots`} /><StatCard label="Total Article Opens" value={count(overview.opens)} delta={deltas?.opens} /><StatCard label="Total AI Insights" value={count(overview.ai)} delta={deltas?.ai} /><StatCard label="New Signups" value={count(overview.signups)} delta={deltas?.signups} /><StatCard label="Total Signups" value={count(overview.totalSignups)} /><StatCard label="Impressions" value={count(overview.impressions)} /><StatCard label="Feed Loads" value={count(overview.loads)} /><StatCard label="Loads per User" value={perUser(overview.users ? overview.loads / overview.users : 0)} /></View></View>
           <View style={[s.sectionShell, s.behaviorShell]}><Text style={s.sectionTitle}>User Behavior</Text><Text style={s.sectionDescription}>Core per-user KPIs for people who are active in Praxis.</Text><View style={s.pills}>{(['monthly', 'weekly', 'daily'] as Grain[]).map((item) => <TouchableOpacity key={item} onPress={() => setGrain(item)} style={[s.pill, grain === item && s.pillActive]}><Text style={[s.pillText, grain === item && s.pillTextActive]}>{item[0].toUpperCase() + item.slice(1)}</Text></TouchableOpacity>)}</View><View style={s.statGrid}><StatCard prominent label="North Star: Informed Engagement" value={rate(current?.informedRate)} detail={`${count(current?.informed)} / ${count(current?.active)} users`} /><StatCard label={`${grain === 'monthly' ? 'Monthly' : grain === 'weekly' ? 'Weekly' : 'Daily'} Active Users`} value={count(current?.active)} /><StatCard label="AI Adoption" value={rate(current?.aiRate)} detail={`${count(current?.aiAdopted)} users`} /><StatCard label="Articles per User" value={perUser(current?.opensPerUser)} /><StatCard label="Cross-Spectrum" value={rate(current?.crossSpectrumRate)} detail={`${count(current?.crossSpectrum)} users`} /></View></View>
           <Text style={s.sectionTitle}>Scale</Text><Text style={s.sectionDescription}>Trusted active-user timelines over the selected timeframe.</Text><View style={s.panel}><Text style={s.panelTitle}>{grain === 'monthly' ? 'MAU' : grain === 'weekly' ? 'WAU' : 'DAU'} Trend</Text><Text style={s.panelDescription}>Active users by the selected reporting grain.</Text><Trend values={series.map((row) => row.active)} /><Text style={s.chartCaption}>{series.length ? `${shortDate(series[0].day)} to ${shortDate(series.at(-1)!.day)}` : 'No data yet'}</Text></View>
           <Text style={s.sectionTitle}>Behavior</Text><Text style={s.sectionDescription}>The KPI layer that measures content, AI understanding, and perspective broadening.</Text><View style={s.chartGrid}>{[{ label: 'Informed Engagement Rate', values: series.map((row) => row.informedRate * 100) }, { label: 'AI Adoption Rate', values: series.map((row) => row.aiRate * 100) }, { label: 'Articles per User', values: series.map((row) => row.opensPerUser) }, { label: 'Cross-Spectrum Rate', values: series.map((row) => row.crossSpectrumRate * 100) }].map((chart) => <View key={chart.label} style={s.panel}><Text style={s.panelTitle}>{chart.label}</Text><Trend values={chart.values} /><Text style={s.chartCaption}>Current: {chart.values.length ? chart.values.at(-1)?.toFixed(1) : '0.0'}</Text></View>)}</View>
           <Text style={s.sectionTitle}>Top Sources by Read + AI Engagement</Text><View style={s.panel}>{topSources.length ? topSources.map((source, index) => <View style={[s.sourceRow, index > 0 && s.sourceBorder]} key={source.source}><Text style={s.sourceName} numberOfLines={1}>{source.source}</Text><Text style={s.sourceMetric}>{count(source.opens)} opens</Text><Text style={s.sourceMetric}>{count(source.reads)} reads</Text><Text style={s.sourceMetric}>{count(source.ai)} AI</Text></View>) : <Text style={s.panelDescription}>No source engagement data in this timeframe.</Text>}</View>
+        </>}
         </>}
       </ScrollView>
     </SafeAreaView>
@@ -304,5 +317,6 @@ const s = StyleSheet.create({
   // half-width single-column mess in his screenshot (Ayuka, 2026-09-19).
   statCard: { flexBasis: '44%', flexGrow: 1, minHeight: 84, borderRadius: 18, padding: 13, justifyContent: 'space-between', backgroundColor: COLORS.card, borderColor: '#EDE5D8', borderWidth: 1 }, statCardProminent: { backgroundColor: '#F6FBF1', borderColor: '#B8CEA5' }, statLabel: { color: COLORS.muted, fontSize: 10, lineHeight: 14, fontWeight: '800', letterSpacing: .6, textTransform: 'uppercase' }, statValueRow: { flexDirection: 'row', alignItems: 'baseline', gap: 7 }, statValue: { color: COLORS.text, fontSize: 27, fontWeight: '800', letterSpacing: -1 }, statDelta: { color: COLORS.green, fontSize: 12, fontWeight: '800' }, statDeltaDown: { color: '#B0684F' }, statDetail: { color: COLORS.muted, fontSize: 11, lineHeight: 15 },
   panel: { borderWidth: 1, borderColor: '#E7DED1', backgroundColor: COLORS.card, borderRadius: 20, padding: 15, gap: 7 }, panelTitle: { color: COLORS.text, fontSize: 16, fontWeight: '800' }, panelDescription: { color: COLORS.muted, fontSize: 12, lineHeight: 18 }, chartWrap: { height: 88, position: 'relative', marginTop: 7 }, gridLine: { position: 'absolute', left: 0, right: 0, height: 1, backgroundColor: '#ECE5DA' }, chartCaption: { color: COLORS.muted, fontSize: 11 }, chartGrid: { gap: 11 }, sourceRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 11, gap: 7 }, sourceBorder: { borderTopWidth: 1, borderTopColor: '#EEE7DB' }, sourceName: { flex: 1.25, color: COLORS.text, fontSize: 12, fontWeight: '700' }, sourceMetric: { flex: .72, color: COLORS.muted, fontSize: 10, textAlign: 'right' }, error: { backgroundColor: '#FBE9E5', borderColor: '#E9B8AC', borderWidth: 1, borderRadius: 15, padding: 13 }, errorText: { color: '#A94734', fontSize: 13, lineHeight: 18 },
+  tabs: { flexDirection: 'row', gap: 4, padding: 4, borderRadius: 16, backgroundColor: '#EDE6D9' }, tab: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 9, borderRadius: 12 }, tabActive: { backgroundColor: COLORS.card, shadowColor: '#302C27', shadowOpacity: 0.08, shadowRadius: 4, shadowOffset: { width: 0, height: 1 } }, tabText: { color: COLORS.muted, fontSize: 13.5, fontWeight: '700' }, tabTextActive: { color: COLORS.text, fontWeight: '800' },
   restricted: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 14 }, restrictedTitle: { color: COLORS.text, fontSize: 22, fontWeight: '800', textAlign: 'center' }, restrictedCopy: { color: COLORS.muted, fontSize: 14, lineHeight: 21, textAlign: 'center' }, backButton: { marginTop: 4, paddingHorizontal: 18, paddingVertical: 12, borderRadius: 14, backgroundColor: COLORS.green }, backButtonText: { color: '#FFFDF9', fontWeight: '800' },
 });
