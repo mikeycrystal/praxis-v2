@@ -94,6 +94,7 @@ import { NotificationPermissionPrompt } from '../components/NotificationPermissi
 import {
   type NotificationAsk,
   recordDigestCompletionForPrompt,
+  recordEarlyAskForPrompt,
   recordPromptDeclined,
   recordPromptGranted,
 } from '../lib/notificationPrompt';
@@ -398,6 +399,7 @@ export default function FeedScreen() {
   const [isDigestHandoffActive, setIsDigestHandoffActive] = useState(false);
   const [showGuestStreakPrompt, setShowGuestStreakPrompt] = useState(false);
   const [notifPromptAsk, setNotifPromptAsk] = useState<NotificationAsk | null>(null);
+  const earlyNotifAskDoneRef = useRef(false);
   const [cachedStreak, setCachedStreak] = useState<number | null>(null);
   useEffect(() => {
     void readCachedStreak().then(setCachedStreak);
@@ -482,6 +484,22 @@ export default function FeedScreen() {
       : baseFeedArticles,
     [baseFeedArticles, sharedStory],
   );
+  // The early notification ask (rules in lib/notificationPrompt): signed-in
+  // people as the feed opens (after the first swipe while the swipe tip shows),
+  // guests after 3 swipes. Never over a shared story or the digest loading.
+  useEffect(() => {
+    if (earlyNotifAskDoneRef.current || notifPromptAsk || sharedStory || isDigestPreparing || feedArticles.length === 0) return;
+    const signedIn = Boolean(user) && !isGuestMode;
+    const swipesNeeded = signedIn ? (shouldShowSwipeTooltip ? 1 : 0) : 3;
+    if (onboardingSwipeCount < swipesNeeded) return;
+    const timer = setTimeout(() => {
+      earlyNotifAskDoneRef.current = true;
+      void recordEarlyAskForPrompt().then((ask) => {
+        if (ask) setNotifPromptAsk(ask);
+      });
+    }, signedIn ? 1200 : 700);
+    return () => clearTimeout(timer);
+  }, [feedArticles.length, isDigestPreparing, isGuestMode, notifPromptAsk, onboardingSwipeCount, sharedStory, shouldShowSwipeTooltip, user]);
   const digestArticleIdSet = useMemo(
     () => new Set(dailyDigestFeed?.state.articleIds ?? []),
     [dailyDigestFeed?.state.articleIds],
@@ -1378,8 +1396,8 @@ export default function FeedScreen() {
         }, 4400);
       });
     } else {
-      // Ask for notification permission after a delivered win, never at sign-in.
-      // Timing rules (1st completion, then 3rd, then never) live in the lib.
+      // Ask again after a delivered win if the early ask was declined.
+      // Timing rules (early, 1st completion, then 3rd, then never) live in the lib.
       void recordDigestCompletionForPrompt().then((ask) => {
         if (!ask) return;
         if (notifPromptTimeoutRef.current) {
