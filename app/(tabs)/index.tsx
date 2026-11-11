@@ -484,14 +484,13 @@ export default function FeedScreen() {
       : baseFeedArticles,
     [baseFeedArticles, sharedStory],
   );
-  // The early notification ask (rules in lib/notificationPrompt): signed-in
-  // people as the feed opens (after the first swipe while the swipe tip shows),
-  // guests after 3 swipes. Never over a shared story or the digest loading.
+  // The early notification ask (rules in lib/notificationPrompt): everyone, on
+  // first open, once the first story is on screen. Waiting for 3 swipes missed
+  // half of new phones: 11 of 20 left before 3 cards and 1 came back (Ayuka,
+  // 2026-11-11). Never over a shared story or the digest loading.
   useEffect(() => {
     if (earlyNotifAskDoneRef.current || notifPromptAsk || sharedStory || isDigestPreparing || feedArticles.length === 0) return;
     const signedIn = Boolean(user) && !isGuestMode;
-    const swipesNeeded = signedIn ? (shouldShowSwipeTooltip ? 1 : 0) : 3;
-    if (onboardingSwipeCount < swipesNeeded) return;
     const timer = setTimeout(() => {
       earlyNotifAskDoneRef.current = true;
       void recordEarlyAskForPrompt().then((ask) => {
@@ -499,7 +498,7 @@ export default function FeedScreen() {
       });
     }, signedIn ? 1200 : 700);
     return () => clearTimeout(timer);
-  }, [feedArticles.length, isDigestPreparing, isGuestMode, notifPromptAsk, onboardingSwipeCount, sharedStory, shouldShowSwipeTooltip, user]);
+  }, [feedArticles.length, isDigestPreparing, isGuestMode, notifPromptAsk, sharedStory, user]);
   const digestArticleIdSet = useMemo(
     () => new Set(dailyDigestFeed?.state.articleIds ?? []),
     [dailyDigestFeed?.state.articleIds],

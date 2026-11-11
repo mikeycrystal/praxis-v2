@@ -11,8 +11,8 @@ import { Platform } from 'react-native';
 //
 // Asking only after a finished digest missed most people: 6 of 17 iPhone
 // accounts and 1 of 30 guest phones had notifications on (Ayuka, 2026-11-08).
-// So the same card now also shows once early: signed-in people as the feed
-// opens, guests after a few swipes. "Not now" there counts as the first decline.
+// So the same card now also shows once early: everyone on first open, once the
+// first story is on screen (2026-11-11). "Not now" there counts as the first decline.
 
 const STORAGE_KEY = 'praxis.notificationPrompt.v1';
 
