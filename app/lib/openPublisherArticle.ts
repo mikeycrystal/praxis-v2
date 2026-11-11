@@ -41,5 +41,9 @@ export const openPublisherArticle = async (
     enableBarCollapsing: true,
     showTitle: true,
     enableDefaultShareMenuItem: true,
+    // One clean reading view for every outlet (Ayuka, 2026-11-11). iOS only;
+    // Safari falls back to the normal page when it finds no article, and "aA"
+    // switches back to the publisher's page.
+    readerMode: true,
   });
 };
