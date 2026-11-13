@@ -122,8 +122,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const signIn = useCallback(async (email: string, password: string) => {
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
     if (error) throw error;
+    // Set the session in the same render as leaving guest mode. Otherwise
+    // RootRedirect sees "no session, not a guest" for a moment and bounces
+    // the feed back to Login before the auth listener catches up.
+    if (data.session) setSession(data.session);
     writeGuestMode(false);
     setIsGuestMode(false);
     void trackAuth('sign_in', 'password');

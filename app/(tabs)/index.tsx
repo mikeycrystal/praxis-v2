@@ -455,8 +455,10 @@ export default function FeedScreen() {
   );
   useEffect(() => {
     if (CATEGORY_ROW_PREVIEW) return;
-    if (!user || isGuestMode) {
-      setIsCategoryRowEnabled(isGuestMode ? false : null);
+    // Guests check the flag too (feature_enabled works for anon, so
+    // enabled_for_all reaches them). Before sign-in or guest choice: unknown.
+    if (!user && !isGuestMode) {
+      setIsCategoryRowEnabled(null);
       return;
     }
 

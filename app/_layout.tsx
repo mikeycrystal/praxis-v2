@@ -112,7 +112,10 @@ function RootRedirect() {
       if (!inAppShell && !inAuth) router.replace('/');
     } else if (session && !inAppShell) {
       const returnTo = typeof params.returnTo === 'string' ? params.returnTo : null;
-      router.replace((returnTo || '/') as any);
+      // dismissTo pops back to the feed if Login was opened on top of it
+      // (guest prompts) and replaces Login otherwise, so we never stack a
+      // second copy of the feed.
+      router.dismissTo((returnTo || '/') as any);
     }
 
     // The route is settled for this auth state; reveal the app.
@@ -203,7 +206,7 @@ export default function RootLayout() {
           <OfflineBanner />
           <Stack screenOptions={{ headerShown: false }}>
             <Stack.Screen name="(auth)" options={{ animation: 'none' }} />
-            <Stack.Screen name="(tabs)" />
+            <Stack.Screen name="(tabs)" options={{ animation: 'fade' }} />
             <Stack.Screen name="across" options={{ presentation: 'card', animation: 'slide_from_right' }} />
             <Stack.Screen name="article/[id]" options={{ presentation: 'card', animation: 'slide_from_right' }} />
             <Stack.Screen name="story/[id]" options={{ animation: 'none' }} />

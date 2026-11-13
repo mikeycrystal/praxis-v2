@@ -29,7 +29,7 @@ export default function LoginScreen() {
     setLoading(true);
     try {
       await signIn(email.trim(), password);
-      router.replace(returnTo as any);
+      // RootRedirect navigates once the session lands (one owner, no bounce).
     } catch (err: any) {
       Alert.alert('Sign in failed', err.message);
     } finally {
@@ -41,7 +41,9 @@ export default function LoginScreen() {
     await resetDailyDigestForNewGuest();
     applyTopNewsPreferences(null);
     continueAsGuest();
-    router.replace('/');
+    // Pop back to the feed underneath if Login was opened on top of it;
+    // otherwise this replaces Login with the feed.
+    router.dismissTo('/');
   };
 
   return (
