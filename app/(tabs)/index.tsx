@@ -1992,13 +1992,13 @@ export default function FeedScreen() {
               <Ionicons
                 name="flame-outline"
                 size={13}
-                color={preferences.isTopNewsActive ? '#FFFFFF' : CATEGORY_PILL_INK}
+                color={preferences.isTopNewsActive ? '#E48439' : CATEGORY_PILL_INK}
               />
               <Text
                 style={[
                   s.headerPillText,
                   s.categoryPillText,
-                  { color: preferences.isTopNewsActive ? '#FFFFFF' : CATEGORY_PILL_INK },
+                  { color: preferences.isTopNewsActive ? c.textSecondary : CATEGORY_PILL_INK },
                 ]}
               >
                 Top News
@@ -2024,7 +2024,7 @@ export default function FeedScreen() {
                     style={[
                       s.headerPillText,
                       s.categoryPillText,
-                      { color: isSelected ? '#FFFFFF' : CATEGORY_PILL_INK },
+                      { color: isSelected ? c.textSecondary : CATEGORY_PILL_INK },
                     ]}
                   >
                     {label}
@@ -2560,10 +2560,10 @@ const s = StyleSheet.create({
   },
   // Slightly tighter than the lone pill so all four fit on a 390pt phone.
   // Idle pills are white with dark text so they read as tappable; the
-  // selected one fills orange.
+  // selected one keeps the original light-red Top News look.
   categoryPill: { gap: 4, paddingHorizontal: 10 },
   categoryPillIdle: { backgroundColor: '#FFFEFA', borderColor: '#DDD2C2' },
-  categoryPillSelected: { backgroundColor: '#E48439', borderColor: '#E48439' },
+  categoryPillSelected: { backgroundColor: '#F9E6D6', borderColor: '#EDC9AE' },
   categoryPillText: { fontSize: 12, letterSpacing: 0 },
   digestProgressCard: {
     position: 'relative',
