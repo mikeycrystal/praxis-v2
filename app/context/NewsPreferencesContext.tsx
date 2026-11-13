@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import {
   ActiveQueryState,
+  FeedCategory,
   readActiveQuery,
   readIsTopNewsActive,
   readRecommendationRequest,
@@ -30,6 +31,10 @@ interface NewsPreferencesContextValue {
     prefetchedArticles?: any[] | null;
   }) => void;
   applyTopNewsPreferences: (filter: TopNewsGraphFilterState | null) => void;
+  applyCategoryPreferences: (
+    category: FeedCategory,
+    filter: TopNewsGraphFilterState | null,
+  ) => void;
   syncQueryState: (params: {
     activeQuery: ActiveQueryState;
     recommendationRequest: RecommendationRequestState;
@@ -115,6 +120,28 @@ export function NewsPreferencesProvider({ children }: { children: React.ReactNod
     }));
   };
 
+  // A category from the feed's category row. The graph range, if any, rides
+  // in topNewsGraphFilter, the same shape Top News uses for its range.
+  const applyCategoryPreferences = (
+    category: FeedCategory,
+    filter: TopNewsGraphFilterState | null,
+  ) => {
+    const activeQuery: ActiveQueryState = { topics: [], promptTerms: [], category };
+    writeActiveQuery(activeQuery);
+    writeRecommendationRequest(null);
+    writeTopNewsGraphFilter(filter);
+    writeIsTopNewsActive(false);
+
+    setPreferences((previous) => ({
+      activeQuery,
+      recommendationRequest: null,
+      topNewsGraphFilter: filter,
+      isTopNewsActive: false,
+      prefetchedQueryArticles: null,
+      requestNonce: previous.requestNonce + 1,
+    }));
+  };
+
   const syncQueryState = ({
     activeQuery,
     recommendationRequest,
@@ -192,6 +219,7 @@ export function NewsPreferencesProvider({ children }: { children: React.ReactNod
       preferences,
       applyQueryPreferences,
       applyTopNewsPreferences,
+      applyCategoryPreferences,
       syncQueryState,
       syncCustomizeState,
       syncTopNewsFallbackState,

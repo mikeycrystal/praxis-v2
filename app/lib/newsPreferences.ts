@@ -11,9 +11,26 @@ export interface TopNewsGraphFilterState {
   radius: number;
 }
 
+// The feed's category row (Politics, World, Business & Tech). Shown only
+// when the server flag 'category_row' is on for the signed-in user.
+export type FeedCategory = 'politics' | 'world' | 'business_tech';
+
+export const FEED_CATEGORIES: { id: FeedCategory; label: string }[] = [
+  { id: 'politics', label: 'Politics' },
+  { id: 'world', label: 'World' },
+  { id: 'business_tech', label: 'Business & Tech' },
+];
+
+export const isFeedCategory = (value: unknown): value is FeedCategory =>
+  value === 'politics' || value === 'world' || value === 'business_tech';
+
+export const getFeedCategoryLabel = (category: FeedCategory) =>
+  FEED_CATEGORIES.find((entry) => entry.id === category)?.label ?? category;
+
 export interface ActiveQueryState {
   topics: string[];
   promptTerms: string[];
+  category?: FeedCategory;
 }
 
 export interface RecommendationRequestState {
@@ -234,11 +251,13 @@ export const readActiveQuery = (): ActiveQueryState | null => {
   const parsed = readStorageJson<{
     topics?: unknown;
     promptTerms?: unknown;
+    category?: unknown;
   }>(ACTIVE_QUERY_STORAGE_KEY);
 
   if (!parsed) return null;
 
   return {
+    ...(isFeedCategory(parsed?.category) ? { category: parsed.category } : {}),
     topics: Array.isArray(parsed?.topics)
       ? parsed.topics.filter(
           (value): value is string => typeof value === 'string',
@@ -433,13 +452,16 @@ export const buildFeedPreferenceSignature = ({
   JSON.stringify({
     mode: isTopNewsActive
       ? 'top-news'
-      : recommendationRequest
-        ? 'query'
-        : 'personalized',
+      : activeQuery?.category
+        ? 'category'
+        : recommendationRequest
+          ? 'query'
+          : 'personalized',
     activeQuery: activeQuery
       ? {
           topics: [...activeQuery.topics],
           promptTerms: [...activeQuery.promptTerms],
+          ...(activeQuery.category ? { category: activeQuery.category } : {}),
         }
       : null,
     recommendationRequest: recommendationRequest

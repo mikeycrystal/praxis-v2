@@ -4,6 +4,7 @@ import { fetch as expoFetch } from 'expo/fetch';
 import {
   ActiveQueryState,
   buildFeedPreferenceSignature,
+  FeedCategory,
   readRecommendationRequest,
   RecommendationRequestState,
   TopNewsGraphFilterState,
@@ -43,7 +44,7 @@ export interface Article {
   reasons?: string[];
 }
 
-type FeedMode = 'top-news' | 'personalized' | 'query';
+type FeedMode = 'top-news' | 'personalized' | 'query' | 'category';
 
 interface FallbackArticlePayload {
   id?: string | number;
@@ -137,6 +138,7 @@ const readPersistedFeedCache = (): FeedCacheState => {
       feedMode:
         parsed.feedMode === 'query' ||
         parsed.feedMode === 'personalized' ||
+        parsed.feedMode === 'category' ||
         parsed.feedMode === 'top-news'
           ? parsed.feedMode
           : 'top-news',
@@ -400,8 +402,12 @@ const getTermMatchedArticles = (articles: Article[], terms: string[]) =>
   rankArticlesForTerms(articles, terms)
     .filter((article) => scoreArticleTerms(article, terms) > 0);
 
-export const fetchTopNewsArticles = async (
+// /v1/fallback-articles (Top News) and /v1/category-articles share the same
+// graph params, headers and response shape, so they share this path too.
+const fetchArticleList = async (
+  path: '/v1/fallback-articles' | '/v1/category-articles',
   graphFilter: TopNewsGraphFilterState | null,
+  category?: FeedCategory,
 ): Promise<Article[]> => {
   const { apiBaseUrl, isEnabled } = getRecommenderConfig();
   if (!isEnabled || !apiBaseUrl) {
@@ -412,20 +418,27 @@ export const fetchTopNewsArticles = async (
 
   const params = new URLSearchParams();
 
+  if (category) {
+    params.set('category', category);
+  }
+
   if (graphFilter) {
     params.set('center_x', (graphFilter.position.x / 100).toString());
     params.set('center_y', (graphFilter.position.y / 100).toString());
     params.set('radius', (graphFilter.radius / 100).toString());
   }
 
-  const cacheKey = params.toString() || 'unfiltered';
+  // Top News keeps its original cache keys; category requests are prefixed.
+  const cacheKey = category
+    ? `${path}?${params.toString()}`
+    : params.toString() || 'unfiltered';
   const cached = liveArticleRequestCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     return cached.articles;
   }
 
   const response = await fetch(
-    `${apiBaseUrl.replace(/\/$/, '')}/v1/fallback-articles${params.toString() ? `?${params.toString()}` : ''}`,
+    `${apiBaseUrl.replace(/\/$/, '')}${path}${params.toString() ? `?${params.toString()}` : ''}`,
     {
       headers: Object.keys(getRecommenderHeaders()).length > 0
         ? getRecommenderHeaders()
@@ -434,7 +447,9 @@ export const fetchTopNewsArticles = async (
   );
 
   if (!response.ok) {
-    throw new Error(`Fallback articles request failed with ${response.status}`);
+    throw new Error(
+      `${category ? 'Category' : 'Fallback'} articles request failed with ${response.status}`,
+    );
   }
 
   const json = await response.json();
@@ -446,6 +461,37 @@ export const fetchTopNewsArticles = async (
     expiresAt: Date.now() + LIVE_ARTICLE_CACHE_TTL_MS,
   });
   return articles;
+};
+
+export const fetchTopNewsArticles = (
+  graphFilter: TopNewsGraphFilterState | null,
+): Promise<Article[]> => fetchArticleList('/v1/fallback-articles', graphFilter);
+
+// A narrow graph range can leave a category empty; retry it without the
+// range, like Top News does, before giving up on the category. The feed can
+// ask twice while the first answer is still on its way (it reconciles when
+// the preference signature changes), so a request in flight is shared.
+const categoryRequestsInFlight = new Map<string, Promise<Article[]>>();
+const fetchCategoryArticlesWithRetry = (
+  category: FeedCategory,
+  graphFilter: TopNewsGraphFilterState | null,
+): Promise<Article[]> => {
+  const key = `${category}|${graphFilter ? JSON.stringify(graphFilter) : ''}`;
+  const inFlight = categoryRequestsInFlight.get(key);
+  if (inFlight) return inFlight;
+
+  const request = (async () => {
+    const filteredArticles = await fetchArticleList('/v1/category-articles', graphFilter, category);
+    if (filteredArticles.length > 0 || !graphFilter) {
+      return filteredArticles;
+    }
+
+    return fetchArticleList('/v1/category-articles', null, category);
+  })().finally(() => {
+    categoryRequestsInFlight.delete(key);
+  });
+  categoryRequestsInFlight.set(key, request);
+  return request;
 };
 
 const fetchTopNewsArticlesWithRetry = async (
@@ -942,6 +988,9 @@ export function useFeedArticles() {
   const [isStreaming, setIsStreaming] = useState(false);
   const [isAllCaughtUp, setIsAllCaughtUp] = useState(false);
   const [streamError, setStreamError] = useState<string | null>(null);
+  // Bumped when a category load fails and Top News is shown instead, so the
+  // screen can move the selection back to Top News.
+  const [categoryFallbackCount, setCategoryFallbackCount] = useState(0);
 
   const articlesRef = useRef<Article[]>(initialCache.articles);
   const currentRequestRef = useRef<RecommendationRequestState | null>(initialSavedRecommendationRequest);
@@ -1285,6 +1334,50 @@ export function useFeedArticles() {
     }
   }, [abortStreaming, beginOperation, isOperationCurrent, replaceArticles]);
 
+  // Category cards come from /v1/category-articles. If that fails or is
+  // empty, Top News is shown instead (no alert) and the fallback is signaled.
+  const loadCategory = useCallback(async (
+    category: FeedCategory,
+    graphFilter: TopNewsGraphFilterState | null,
+  ) => {
+    const operationId = beginOperation();
+    abortStreaming();
+    currentRequestRef.current = null;
+    currentModeRef.current = 'category';
+    currentRecencyIndexRef.current = 0;
+    seenArticleIdsRef.current = new Set();
+    try {
+      const categoryArticles = await fetchCategoryArticlesWithRetry(category, graphFilter);
+      if (categoryArticles.length > 0) {
+        if (isOperationCurrent(operationId)) {
+          replaceArticles(categoryArticles, 'category');
+        }
+        return categoryArticles;
+      }
+      console.warn('[useFeedArticles] Category returned no articles, showing Top News', category);
+    } catch (error) {
+      console.warn('[useFeedArticles] Category load failed, showing Top News', category, error);
+    }
+
+    try {
+      const topNewsArticles = await fetchTopNewsArticlesWithRetry(null);
+      if (isOperationCurrent(operationId)) {
+        // Keep the 'category' mode until the screen moves the selection to
+        // Top News; flipping the mode here would make the feed reload.
+        replaceArticles(topNewsArticles, 'category');
+        setCategoryFallbackCount((count) => count + 1);
+      }
+      return topNewsArticles;
+    } catch (error) {
+      console.warn('[useFeedArticles] Top News recovery after category failure also failed', error);
+      if (isOperationCurrent(operationId)) {
+        replaceArticles([], 'category');
+        setCategoryFallbackCount((count) => count + 1);
+      }
+      return [];
+    }
+  }, [abortStreaming, beginOperation, isOperationCurrent, replaceArticles]);
+
   const loadPersonalizedFeed = useCallback(async (profileTopics: string[]) => {
     const operationId = beginOperation();
     abortStreaming();
@@ -1471,6 +1564,17 @@ export function useFeedArticles() {
         return prefetchedQueryArticles;
       }
 
+      if (!isTopNewsActive && activeQuery?.category) {
+        const safeModeCategoryArticles = getMockTopNewsArticles(topNewsGraphFilter)
+          .map(mapFallbackArticle)
+          .filter((article: Article) => Boolean(article.url));
+
+        replaceArticles(safeModeCategoryArticles, 'category', preferenceSignature);
+        setIsLoading(false);
+        setIsStreaming(false);
+        return safeModeCategoryArticles;
+      }
+
       if (!isTopNewsActive && recommendationRequest) {
         const safeModeQueryArticles = getMockTopicArticles(
           recommendationRequest.topics ?? activeQuery?.topics ?? [],
@@ -1527,6 +1631,11 @@ export function useFeedArticles() {
     const hasRunnableQuery = Boolean(recommendationRequest);
 
     try {
+      if (!isTopNewsActive && activeQuery?.category) {
+        const categoryArticles = await loadCategory(activeQuery.category, topNewsGraphFilter);
+        return commitIfCurrent(categoryArticles) ?? [];
+      }
+
       if (!isTopNewsActive && hasRunnableQuery) {
         const queryArticles = await hydrateQueryArticles(
           activeQuery,
@@ -1567,7 +1676,11 @@ export function useFeedArticles() {
     } catch (error) {
       console.warn('[useFeedArticles] loadFromPreferences failed, returning empty feed', error);
       if (loadRequestIdRef.current === requestId) {
-        const fallbackMode = isTopNewsActive ? 'top-news' : hasRunnableQuery ? 'query' : 'personalized';
+        const fallbackMode = isTopNewsActive
+          ? 'top-news'
+          : activeQuery?.category
+            ? 'category'
+            : hasRunnableQuery ? 'query' : 'personalized';
         return commitIfCurrent(
           fallbackMode === 'query'
             ? await loadQueryFallbackArticles(
@@ -1589,7 +1702,7 @@ export function useFeedArticles() {
         setIsStreaming(false);
       }
     }
-  }, [hydrateQueryArticles, loadFallbackArticles, loadPersonalizedFeed, loadQueryFallbackArticles, loadTopNews]);
+  }, [hydrateQueryArticles, loadCategory, loadFallbackArticles, loadPersonalizedFeed, loadQueryFallbackArticles, loadTopNews]);
 
   const requestMoreArticles = useCallback(async () => {
     const { isEnabled } = getRecommenderConfig();
@@ -1738,6 +1851,7 @@ export function useFeedArticles() {
     feedMode,
     feedPreferenceSignature,
     streamError,
+    categoryFallbackCount,
     currentArticleIndex,
     setCurrentArticleIndex,
     setFeedContext,

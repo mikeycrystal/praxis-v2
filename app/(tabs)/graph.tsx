@@ -22,6 +22,8 @@ import {
   DEFAULT_GRAPH_POSITION,
   DEFAULT_GRAPH_RADIUS,
   DigestPreset,
+  FeedCategory,
+  getFeedCategoryLabel,
   GraphPoint,
   isDefaultGraphSelection,
   readDigestPresets,
@@ -246,6 +248,8 @@ interface GraphPreferencesSeed {
 interface InitialGraphState {
   selectedTopics: string[];
   promptTerms: string[];
+  // Set when the feed's category row picked a category (flagged users only).
+  category: FeedCategory | null;
   hasAppliedTopNewsFilter: boolean;
   graphPosition: GraphPoint;
   radius: number;
@@ -279,6 +283,7 @@ interface PrefetchedQueryArticle {
 const DEFAULT_INITIAL_GRAPH_STATE: InitialGraphState = {
   selectedTopics: [],
   promptTerms: [],
+  category: null,
   hasAppliedTopNewsFilter: false,
   graphPosition: DEFAULT_GRAPH_POSITION,
   radius: DEFAULT_GRAPH_RADIUS,
@@ -295,6 +300,7 @@ const buildInitialGraphState = ({
 
   const selectedTopics = (savedQuery?.topics || []).map(normalizeTopicId);
   const promptTerms = savedQuery?.promptTerms || [];
+  const category = savedQuery?.category ?? null;
 
   if (
     savedRecommendation &&
@@ -305,6 +311,7 @@ const buildInitialGraphState = ({
     return {
       selectedTopics,
       promptTerms,
+      category,
       hasAppliedTopNewsFilter: false,
       graphPosition: {
         x: Math.round(savedRecommendation.position.x * 100),
@@ -318,6 +325,7 @@ const buildInitialGraphState = ({
     return {
       selectedTopics,
       promptTerms,
+      category,
       hasAppliedTopNewsFilter:
         selectedTopics.length === 0 && promptTerms.length === 0,
       graphPosition: savedTopNewsGraphFilter.position,
@@ -328,6 +336,7 @@ const buildInitialGraphState = ({
   return {
     selectedTopics,
     promptTerms,
+    category,
     hasAppliedTopNewsFilter: false,
     graphPosition: DEFAULT_GRAPH_POSITION,
     radius: DEFAULT_GRAPH_RADIUS,
@@ -429,6 +438,7 @@ export default function GraphScreen() {
     preferences,
     applyQueryPreferences,
     applyTopNewsPreferences,
+    applyCategoryPreferences,
     syncTopNewsFallbackState,
   } = useNewsPreferences();
   // A ref, not useIsFocused(): that hook re-rendered this whole screen (13
@@ -498,6 +508,9 @@ export default function GraphScreen() {
   );
   const [promptTerms, setPromptTerms] = useState<string[]>(
     () => initialGraphState.promptTerms,
+  );
+  const [selectedCategory, setSelectedCategory] = useState<FeedCategory | null>(
+    () => initialGraphState.category,
   );
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
@@ -587,6 +600,7 @@ export default function GraphScreen() {
 
     setSelectedTopics(nextGraphState.selectedTopics);
     setPromptTerms(nextGraphState.promptTerms);
+    setSelectedCategory(nextGraphState.category);
     setPinX(nextPin.x);
     setPinY(nextPin.y);
     setRadius(nextGraphState.radius / 100);
@@ -619,6 +633,7 @@ export default function GraphScreen() {
     isApplying,
     selectedTopics,
     promptTerms,
+    selectedCategory,
     radius,
     hasAppliedTopNewsFilter,
   });
@@ -628,6 +643,7 @@ export default function GraphScreen() {
     isApplying,
     selectedTopics,
     promptTerms,
+    selectedCategory,
     radius,
     hasAppliedTopNewsFilter,
   };
@@ -650,6 +666,7 @@ export default function GraphScreen() {
         Math.abs(position.y - persisted.graphPosition.y) > 1e-6 ||
         Math.abs(live.radius - persisted.radius / 100) > 1e-6 ||
         live.hasAppliedTopNewsFilter !== persisted.hasAppliedTopNewsFilter ||
+        live.selectedCategory !== persisted.category ||
         !sameList(live.selectedTopics, persisted.selectedTopics) ||
         !sameList(live.promptTerms, persisted.promptTerms);
       if (dirty) syncGraphStateFromPreferences();
@@ -898,7 +915,7 @@ export default function GraphScreen() {
     currentGraphPosition.y !== initialState.position.y ||
     radiusPercent !== initialState.radius;
   const topNewsFilterState =
-    hasSearchCriteria
+    hasSearchCriteria || selectedCategory
       ? null
       : !isDefaultGraphSelection(currentGraphPosition, radiusPercent)
         ? 'active'
@@ -1147,6 +1164,8 @@ export default function GraphScreen() {
     if (!selectedTopics.includes(normalizedTopic)) {
       setSelectedTopics((prev) => [...prev, normalizedTopic]);
     }
+    // A topic replaces the category; they never combine.
+    setSelectedCategory(null);
     setSearch('');
     searchInputRef.current?.blur();
     closeDropdown();
@@ -1158,6 +1177,14 @@ export default function GraphScreen() {
 
   const removePrompt = (term: string) => {
     setPromptTerms((prev) => prev.filter((item) => item !== term));
+  };
+
+  // Removing the category chip goes straight back to Top News, keeping any
+  // range that was applied with the category.
+  const removeCategory = () => {
+    setSelectedCategory(null);
+    setHasAppliedTopNewsFilter(Boolean(preferences.topNewsGraphFilter));
+    applyTopNewsPreferences(preferences.topNewsGraphFilter);
   };
 
   const applyGraphChanges = (
@@ -1219,6 +1246,12 @@ export default function GraphScreen() {
 
       setHasAppliedTopNewsFilter(Boolean(nextTopNewsGraphFilter));
       closeDropdown();
+      // A range applied while a category is selected narrows that category.
+      if (selectedCategory) {
+        applyCategoryPreferences(selectedCategory, nextTopNewsGraphFilter);
+        router.navigate('/');
+        return;
+      }
       // Applying a range is a request to see the range, not today's Digest.
       requestDailyDigestExit();
       applyTopNewsPreferences(nextTopNewsGraphFilter);
@@ -1340,6 +1373,7 @@ export default function GraphScreen() {
 
     // Stage the term as a chip, like the web preferences page. The user
     // adjusts the circle first; "Apply Changes" runs the search.
+    setSelectedCategory(null);
     setSelectedTopics(nextTopics);
     setPromptTerms(nextPromptTerms);
     setSearch('');
@@ -1364,6 +1398,7 @@ export default function GraphScreen() {
     animatedRadius.value = DEFAULT_GRAPH_RADIUS / 100;
     graphPositionRef.current = { ...DEFAULT_GRAPH_POSITION };
     setHasAppliedTopNewsFilter(false);
+    setSelectedCategory(null);
     closeDropdown();
     syncTopNewsFallbackState(null);
   };
@@ -1406,6 +1441,7 @@ export default function GraphScreen() {
     const point = graphPointToCanvas(preset.position, graphWidth, graphHeight);
     setSelectedTopics(preset.topics.map(normalizeTopicId));
     setPromptTerms([]);
+    setSelectedCategory(null);
     setPinX(point.x);
     setPinY(point.y);
     setRadius(preset.radius / 100);
@@ -1737,6 +1773,24 @@ export default function GraphScreen() {
               <Ionicons name="flame-outline" size={14} color="#D57A24" />
               <Text style={s.topNewsPillText}>Top News</Text>
             </TouchableOpacity>
+          ) : selectedCategory && !hasSearchCriteria ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={s.selectedFiltersRow}
+            >
+              <TouchableOpacity
+                onPress={removeCategory}
+                activeOpacity={0.82}
+                style={s.selectedTopicPill}
+                accessibilityRole="button"
+                accessibilityLabel={`Remove category ${getFeedCategoryLabel(selectedCategory)}`}
+                testID="graph-category-chip"
+              >
+                <Text style={s.selectedTopicText}>{getFeedCategoryLabel(selectedCategory)}</Text>
+                <Ionicons name="close" size={12} color={PAGE.textMuted} />
+              </TouchableOpacity>
+            </ScrollView>
           ) : hasSearchCriteria ? (
             <ScrollView
               horizontal

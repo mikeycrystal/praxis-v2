@@ -10,6 +10,7 @@ import {
 import {
   View, Text, Image, StyleSheet, SafeAreaView, ActivityIndicator, Modal,
   TouchableOpacity, Alert, InteractionManager, useWindowDimensions, ViewStyle,
+  AppState, ScrollView,
 } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -39,6 +40,8 @@ import {
 } from '../hooks/useFeedArticles';
 import {
   buildFeedPreferenceSignature,
+  FEED_CATEGORIES,
+  type FeedCategory,
 } from '../lib/newsPreferences';
 import {
   buildCanonicalDailyDigestFeed,
@@ -77,6 +80,7 @@ import {
   trackArticleImpression,
   trackArticleOpen,
   trackArticleReadComplete,
+  trackEvent,
 } from '../lib/analytics';
 import { consumeSharedStoryRequest, fetchSharedStoryArticle } from '../lib/sharedStory';
 import { awardDigestStreak } from '../lib/digestStreak';
@@ -105,6 +109,9 @@ const ARTICLES_PER_PAGE = 20;
 const STACK_RENDER_COUNT = 4;
 const SWIPE_DIAGNOSTICS =
   __DEV__ && process.env.EXPO_PUBLIC_SWIPE_DIAGNOSTICS === 'true';
+// Local preview only: show the category row without the server flag.
+const CATEGORY_ROW_PREVIEW =
+  __DEV__ && process.env.EXPO_PUBLIC_CATEGORY_ROW_PREVIEW === '1';
 const FEED_COLORS = {
   ...Colors.light,
   background: '#F7F3EA',
@@ -297,6 +304,7 @@ export default function FeedScreen() {
   const {
     preferences,
     applyTopNewsPreferences,
+    applyCategoryPreferences,
     syncQueryState,
     syncCustomizeState,
     syncTopNewsFallbackState,
@@ -317,6 +325,7 @@ export default function FeedScreen() {
     feedMode,
     feedPreferenceSignature,
     streamError,
+    categoryFallbackCount,
     hasCachedArticles,
     currentArticleIndex: externalIndex,
     setCurrentArticleIndex: setExternalIndex,
@@ -436,6 +445,40 @@ export default function FeedScreen() {
   }, []);
   const lastHandledRequestNonceRef = useRef<number | null>(null);
   const activeQuery = preferences.activeQuery;
+  // Server flag 'category_row', held in state only (never persisted), so a
+  // server-side off switch lands on the next launch. null = not known yet.
+  const [isCategoryRowEnabled, setIsCategoryRowEnabled] = useState<boolean | null>(
+    CATEGORY_ROW_PREVIEW ? true : null,
+  );
+  useEffect(() => {
+    if (CATEGORY_ROW_PREVIEW) return;
+    if (!user || isGuestMode) {
+      setIsCategoryRowEnabled(isGuestMode ? false : null);
+      return;
+    }
+
+    let cancelled = false;
+    const checkFlag = async () => {
+      try {
+        const { data, error } = await supabase.rpc('feature_enabled', { flag_key: 'category_row' });
+        if (error) throw error;
+        if (!cancelled) setIsCategoryRowEnabled(data === true);
+      } catch (error) {
+        console.warn('[FeedScreen] category_row flag check failed', error);
+        if (!cancelled) setIsCategoryRowEnabled(false);
+      }
+    };
+    void checkFlag();
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void checkFlag();
+    });
+
+    return () => {
+      cancelled = true;
+      subscription.remove();
+    };
+  }, [isGuestMode, user?.id]);
+  const activeCategory = !preferences.isTopNewsActive ? activeQuery?.category : undefined;
   const hasCustomQuery = Boolean(
     activeQuery && (activeQuery.topics.length > 0 || activeQuery.promptTerms.length > 0),
   );
@@ -458,6 +501,8 @@ export default function FeedScreen() {
   const isDigestModeVisible = isDailyDigestActive || isDigestArchiveViewActive || (
     isDigestCompletionVisible && !isDigestHandoffActive
   );
+  // While the pill reads "Daily Digest", that pill shows instead of the row.
+  const showCategoryRow = isCategoryRowEnabled === true && !isDigestModeVisible;
   // Never make the ordinary Top News stack interactive while its Digest is
   // still being assembled. In particular, this prevents cached articles from
   // appearing briefly before the canonical Digest replaces them.
@@ -511,9 +556,10 @@ export default function FeedScreen() {
   }, []);
   const expectedFeedMode = useMemo(() => {
     if (preferences.isTopNewsActive) return 'top-news';
+    if (preferences.activeQuery?.category) return 'category';
     if (preferences.recommendationRequest) return 'query';
     return 'personalized';
-  }, [preferences.isTopNewsActive, preferences.recommendationRequest]);
+  }, [preferences.activeQuery?.category, preferences.isTopNewsActive, preferences.recommendationRequest]);
   const expectedPreferenceSignature = useMemo(() => buildFeedPreferenceSignature({
     activeQuery: preferences.activeQuery,
     recommendationRequest: preferences.recommendationRequest,
@@ -732,6 +778,7 @@ export default function FeedScreen() {
       feedMode === 'personalized' &&
       !preferences.isTopNewsActive &&
       preferences.activeQuery &&
+      !preferences.activeQuery.category &&
       !preferences.recommendationRequest
     ) {
       syncPersonalizedState();
@@ -743,6 +790,22 @@ export default function FeedScreen() {
     preferences.recommendationRequest,
     syncPersonalizedState,
   ]);
+
+  // A category that failed to load already shows Top News cards; move the
+  // selection there too. Also leave a category if the flag turns off.
+  const handledCategoryFallbackRef = useRef(0);
+  useEffect(() => {
+    if (categoryFallbackCount === handledCategoryFallbackRef.current) return;
+    handledCategoryFallbackRef.current = categoryFallbackCount;
+    if (preferences.activeQuery?.category) {
+      applyTopNewsPreferences(null);
+    }
+  }, [applyTopNewsPreferences, categoryFallbackCount, preferences.activeQuery?.category]);
+  useEffect(() => {
+    if (isCategoryRowEnabled === false && activeCategory) {
+      applyTopNewsPreferences(null);
+    }
+  }, [activeCategory, applyTopNewsPreferences, isCategoryRowEnabled]);
 
   useEffect(() => { fetchSaved(); }, [fetchSaved]);
 
@@ -948,6 +1011,26 @@ export default function FeedScreen() {
     safeIndex,
     transitionDeckMode,
   ]);
+
+  // Top News in the category row: when already selected it toggles to For
+  // You like the lone pill does. From a category it only switches the feed;
+  // it does not reopen a Daily Digest the user left (Resume stays for that).
+  const handleCategoryRowTopNews = useCallback(() => {
+    void trackEvent('category_row_tap', { category: 'top_news' });
+    if (preferences.isTopNewsActive) {
+      handleToggleTopNews();
+      return;
+    }
+    transitionDeckMode();
+    applyTopNewsPreferences(null);
+  }, [applyTopNewsPreferences, handleToggleTopNews, preferences.isTopNewsActive, transitionDeckMode]);
+
+  const handleSelectCategory = useCallback((category: FeedCategory) => {
+    void trackEvent('category_row_tap', { category });
+    if (activeCategory === category) return;
+    transitionDeckMode();
+    applyCategoryPreferences(category, null);
+  }, [activeCategory, applyCategoryPreferences, transitionDeckMode]);
 
   const handleResumeDailyDigest = useCallback(() => {
     if (!dailyDigestFeed || dailyDigestFeed.isComplete) return;
@@ -1878,7 +1961,122 @@ export default function FeedScreen() {
         </View>
       </View>
 
-      {!isDailyDigestActive ? (
+      {!isDailyDigestActive && showCategoryRow ? (
+        <View style={[s.topNewsRow, s.topNewsRowWithCategories]}>
+          {/*
+            Category row (server flag 'category_row'): replaces the single
+            Top News pill. It scrolls sideways when the other pills also show,
+            so the row's height and the card layout below never change.
+          */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={s.categoryRowScroll}
+            contentContainerStyle={s.categoryRowContent}
+          >
+            <TouchableOpacity
+              onPress={handleCategoryRowTopNews}
+              accessibilityRole="button"
+              accessibilityLabel="Top News"
+              accessibilityState={{ selected: preferences.isTopNewsActive }}
+              testID="feed-category-top-news"
+              style={[
+                s.headerPill,
+                s.categoryPill,
+                preferences.isTopNewsActive
+                  ? { backgroundColor: '#F9E6D6', borderColor: '#EDC9AE' }
+                  : { backgroundColor: c.secondary, borderColor: c.border },
+              ]}
+            >
+              <Ionicons
+                name="flame-outline"
+                size={13}
+                color={preferences.isTopNewsActive ? '#E48439' : c.textMuted}
+              />
+              <Text
+                style={[
+                  s.headerPillText,
+                  { color: preferences.isTopNewsActive ? c.textSecondary : c.textMuted },
+                ]}
+              >
+                Top News
+              </Text>
+            </TouchableOpacity>
+            {FEED_CATEGORIES.map(({ id, label }) => {
+              const isSelected = activeCategory === id;
+              return (
+                <TouchableOpacity
+                  key={id}
+                  onPress={() => handleSelectCategory(id)}
+                  accessibilityRole="button"
+                  accessibilityLabel={label}
+                  accessibilityState={{ selected: isSelected }}
+                  testID={`feed-category-${id}`}
+                  style={[
+                    s.headerPill,
+                    s.categoryPill,
+                    isSelected
+                      ? { backgroundColor: '#F9E6D6', borderColor: '#EDC9AE' }
+                      : { backgroundColor: c.secondary, borderColor: c.border },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      s.headerPillText,
+                      { color: isSelected ? c.textSecondary : c.textMuted },
+                    ]}
+                  >
+                    {label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+            {hasIncompleteDailyDigest ? (
+              <TouchableOpacity
+                onPress={handleResumeDailyDigest}
+                accessibilityRole="button"
+                accessibilityLabel={`Resume Daily Digest, ${digestDisplayCompletedCount} of ${digestTotalCount} complete`}
+                testID="feed-daily-digest-toggle"
+                style={s.digestResumePill}
+              >
+                <Ionicons name="sparkles-outline" size={13} color="#7A55B6" />
+                <Text style={s.digestResumePillText}>
+                  Daily Digest {digestDisplayCompletedCount}/{digestTotalCount}
+                  <Text style={s.digestResumePillAction}> · Resume</Text>
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+            {!preferences.isTopNewsActive && hasCustomQuery ? (
+              <TouchableOpacity
+                onPress={handleEditQuery}
+                accessibilityRole="button"
+                accessibilityLabel="Edit custom query"
+                testID="feed-query-pill"
+                style={[s.queryPill, { backgroundColor: '#E8EFDB', borderColor: '#C8D8B0' }]}
+              >
+                <Ionicons name="sparkles-outline" size={13} color={c.tint} />
+                <Text style={[s.queryPillText, { color: c.textSecondary }]} numberOfLines={1}>
+                  {getCustomQueryDisplay()}
+                </Text>
+                <Ionicons name="pencil-outline" size={12} color={c.textMuted} />
+              </TouchableOpacity>
+            ) : !preferences.isTopNewsActive && !activeCategory ? (
+              <TouchableOpacity
+                onPress={handleEditQuery}
+                accessibilityRole="button"
+                accessibilityLabel="Customize feed"
+                testID="feed-customize-pill"
+                style={[s.queryPill, { backgroundColor: c.secondary, borderColor: c.border }]}
+              >
+                <Ionicons name="sparkles-outline" size={13} color={c.textMuted} />
+                <Text style={[s.queryPillText, { color: c.textMuted }]} numberOfLines={1}>
+                  Customize
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+          </ScrollView>
+        </View>
+      ) : !isDailyDigestActive ? (
         <View style={s.topNewsRow}>
           <TouchableOpacity
             onPress={isDigestModeVisible ? handleDigestPillPress : handleToggleTopNews}
@@ -2348,6 +2546,19 @@ const s = StyleSheet.create({
     paddingBottom: 4,
     paddingHorizontal: 20,
   },
+  // The category row scrolls edge to edge; its side padding moves inside.
+  topNewsRowWithCategories: { paddingHorizontal: 0 },
+  categoryRowScroll: { flexGrow: 1, flexShrink: 1 },
+  categoryRowContent: {
+    flexGrow: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+  },
+  // Slightly tighter than the lone pill so all four fit on a 390pt phone.
+  categoryPill: { gap: 5, paddingHorizontal: 11 },
   digestProgressCard: {
     position: 'relative',
     zIndex: 100,

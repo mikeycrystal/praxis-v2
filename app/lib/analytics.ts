@@ -48,6 +48,7 @@ export type AnalyticsEventName =
   | 'ai_analysis_open'
   | 'preferences_apply'
   | 'feed_load'
+  | 'category_row_tap'
   | 'ui_stall'
   | 'app_error';
 
