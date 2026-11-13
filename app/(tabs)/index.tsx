@@ -105,8 +105,8 @@ import {
 import { askPushPermission, syncStreakBadge } from '../utils/notifications';
 import { useBadgeCelebration } from '../components/BadgeCelebration';
 
-// Text and icon color for category pills you are not on.
-const CATEGORY_PILL_INK = '#3D352E';
+// Text and icon color for category tabs you are not on.
+const CATEGORY_TAB_IDLE = '#7A7066';
 
 const ARTICLES_PER_PAGE = 20;
 const STACK_RENDER_COUNT = 4;
@@ -1983,23 +1983,15 @@ export default function FeedScreen() {
               accessibilityLabel="Top News"
               accessibilityState={{ selected: preferences.isTopNewsActive }}
               testID="feed-category-top-news"
-              style={[
-                s.headerPill,
-                s.categoryPill,
-                preferences.isTopNewsActive ? s.categoryPillSelected : s.categoryPillIdle,
-              ]}
+              style={[s.categoryTab, preferences.isTopNewsActive && s.categoryTabSelected]}
             >
               <Ionicons
                 name="flame-outline"
-                size={13}
-                color={preferences.isTopNewsActive ? '#E48439' : CATEGORY_PILL_INK}
+                size={14}
+                color={preferences.isTopNewsActive ? '#E48439' : CATEGORY_TAB_IDLE}
               />
               <Text
-                style={[
-                  s.headerPillText,
-                  s.categoryPillText,
-                  { color: preferences.isTopNewsActive ? c.textSecondary : CATEGORY_PILL_INK },
-                ]}
+                style={[s.categoryTabText, preferences.isTopNewsActive && s.categoryTabTextSelected]}
               >
                 Top News
               </Text>
@@ -2014,18 +2006,10 @@ export default function FeedScreen() {
                   accessibilityLabel={label}
                   accessibilityState={{ selected: isSelected }}
                   testID={`feed-category-${id}`}
-                  style={[
-                    s.headerPill,
-                    s.categoryPill,
-                    isSelected ? s.categoryPillSelected : s.categoryPillIdle,
-                  ]}
+                  style={[s.categoryTab, isSelected && s.categoryTabSelected]}
                 >
                   <Text
-                    style={[
-                      s.headerPillText,
-                      s.categoryPillText,
-                      { color: isSelected ? c.textSecondary : CATEGORY_PILL_INK },
-                    ]}
+                    style={[s.categoryTabText, isSelected && s.categoryTabTextSelected]}
                   >
                     {label}
                   </Text>
@@ -2554,17 +2538,25 @@ const s = StyleSheet.create({
     flexGrow: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 7,
-    paddingHorizontal: 16,
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingHorizontal: 22,
   },
-  // Slightly tighter than the lone pill so all four fit on a 390pt phone.
-  // Idle pills are white with dark text so they read as tappable; the
-  // selected one keeps the original light-red Top News look.
-  categoryPill: { gap: 4, paddingHorizontal: 10 },
-  categoryPillIdle: { backgroundColor: '#FFFEFA', borderColor: '#DDD2C2' },
-  categoryPillSelected: { backgroundColor: '#F9E6D6', borderColor: '#EDC9AE' },
-  categoryPillText: { fontSize: 12, letterSpacing: 0 },
+  // Tabs: plain words, the selected one bold with an orange underline. Same
+  // 34pt height as the old pills so the card below does not move.
+  categoryTab: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    minHeight: 34,
+    paddingTop: 6,
+    paddingBottom: 4,
+    borderBottomWidth: 2.5,
+    borderBottomColor: 'transparent',
+  },
+  categoryTabSelected: { borderBottomColor: '#E48439' },
+  categoryTabText: { fontSize: 14, fontWeight: '500', color: CATEGORY_TAB_IDLE },
+  categoryTabTextSelected: { fontWeight: '700', color: '#1F1B17' },
   digestProgressCard: {
     position: 'relative',
     zIndex: 100,
