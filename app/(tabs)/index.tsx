@@ -105,6 +105,9 @@ import {
 import { askPushPermission, syncStreakBadge } from '../utils/notifications';
 import { useBadgeCelebration } from '../components/BadgeCelebration';
 
+// Text and icon color for category pills you are not on.
+const CATEGORY_PILL_INK = '#3D352E';
+
 const ARTICLES_PER_PAGE = 20;
 const STACK_RENDER_COUNT = 4;
 const SWIPE_DIAGNOSTICS =
@@ -1983,20 +1986,19 @@ export default function FeedScreen() {
               style={[
                 s.headerPill,
                 s.categoryPill,
-                preferences.isTopNewsActive
-                  ? { backgroundColor: '#F9E6D6', borderColor: '#EDC9AE' }
-                  : { backgroundColor: c.secondary, borderColor: c.border },
+                preferences.isTopNewsActive ? s.categoryPillSelected : s.categoryPillIdle,
               ]}
             >
               <Ionicons
                 name="flame-outline"
                 size={13}
-                color={preferences.isTopNewsActive ? '#E48439' : c.textMuted}
+                color={preferences.isTopNewsActive ? '#FFFFFF' : CATEGORY_PILL_INK}
               />
               <Text
                 style={[
                   s.headerPillText,
-                  { color: preferences.isTopNewsActive ? c.textSecondary : c.textMuted },
+                  s.categoryPillText,
+                  { color: preferences.isTopNewsActive ? '#FFFFFF' : CATEGORY_PILL_INK },
                 ]}
               >
                 Top News
@@ -2015,15 +2017,14 @@ export default function FeedScreen() {
                   style={[
                     s.headerPill,
                     s.categoryPill,
-                    isSelected
-                      ? { backgroundColor: '#F9E6D6', borderColor: '#EDC9AE' }
-                      : { backgroundColor: c.secondary, borderColor: c.border },
+                    isSelected ? s.categoryPillSelected : s.categoryPillIdle,
                   ]}
                 >
                   <Text
                     style={[
                       s.headerPillText,
-                      { color: isSelected ? c.textSecondary : c.textMuted },
+                      s.categoryPillText,
+                      { color: isSelected ? '#FFFFFF' : CATEGORY_PILL_INK },
                     ]}
                   >
                     {label}
@@ -2554,11 +2555,16 @@ const s = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: 7,
     paddingHorizontal: 16,
   },
   // Slightly tighter than the lone pill so all four fit on a 390pt phone.
-  categoryPill: { gap: 5, paddingHorizontal: 11 },
+  // Idle pills are white with dark text so they read as tappable; the
+  // selected one fills orange.
+  categoryPill: { gap: 4, paddingHorizontal: 10 },
+  categoryPillIdle: { backgroundColor: '#FFFEFA', borderColor: '#DDD2C2' },
+  categoryPillSelected: { backgroundColor: '#E48439', borderColor: '#E48439' },
+  categoryPillText: { fontSize: 12, letterSpacing: 0 },
   digestProgressCard: {
     position: 'relative',
     zIndex: 100,
