@@ -1979,6 +1979,34 @@ export default function FeedScreen() {
             style={s.categoryRowScroll}
             contentContainerStyle={s.categoryRowContent}
           >
+            {/*
+              The reader's own topic (e.g. "Crypto") leads the row as a tab
+              in the same style as the others (Ayuka, 2026-11-14 msg 5449):
+              selected = bold with the orange underline; the pencil edits it.
+            */}
+            {!preferences.isTopNewsActive && hasCustomQuery ? (
+              <TouchableOpacity
+                onPress={handleEditQuery}
+                accessibilityRole="button"
+                accessibilityLabel={`${getCustomQueryDisplay()}, edit your topic`}
+                accessibilityState={{ selected: !activeCategory }}
+                testID="feed-query-pill"
+                style={[s.categoryTab, !activeCategory && s.categoryTabSelected]}
+              >
+                <Ionicons
+                  name="sparkles-outline"
+                  size={14}
+                  color={!activeCategory ? '#E48439' : CATEGORY_TAB_IDLE}
+                />
+                <Text
+                  style={[s.categoryTabText, !activeCategory && s.categoryTabTextSelected, s.customTabText]}
+                  numberOfLines={1}
+                >
+                  {getCustomQueryDisplay()}
+                </Text>
+                <Ionicons name="pencil-outline" size={12} color={CATEGORY_TAB_IDLE} />
+              </TouchableOpacity>
+            ) : null}
             <TouchableOpacity
               onPress={handleCategoryRowTopNews}
               accessibilityRole="button"
@@ -2033,21 +2061,7 @@ export default function FeedScreen() {
                 </Text>
               </TouchableOpacity>
             ) : null}
-            {!preferences.isTopNewsActive && hasCustomQuery ? (
-              <TouchableOpacity
-                onPress={handleEditQuery}
-                accessibilityRole="button"
-                accessibilityLabel="Edit custom query"
-                testID="feed-query-pill"
-                style={[s.queryPill, { backgroundColor: '#E8EFDB', borderColor: '#C8D8B0' }]}
-              >
-                <Ionicons name="sparkles-outline" size={13} color={c.tint} />
-                <Text style={[s.queryPillText, { color: c.textSecondary }]} numberOfLines={1}>
-                  {getCustomQueryDisplay()}
-                </Text>
-                <Ionicons name="pencil-outline" size={12} color={c.textMuted} />
-              </TouchableOpacity>
-            ) : !preferences.isTopNewsActive && !activeCategory ? (
+            {!preferences.isTopNewsActive && !hasCustomQuery && !activeCategory ? (
               <TouchableOpacity
                 onPress={handleEditQuery}
                 accessibilityRole="button"
@@ -2559,6 +2573,7 @@ const s = StyleSheet.create({
   categoryTabSelected: { borderBottomColor: '#E48439' },
   categoryTabText: { fontSize: 14, fontWeight: '500', color: CATEGORY_TAB_IDLE },
   categoryTabTextSelected: { fontWeight: '700', color: '#1F1B17' },
+  customTabText: { maxWidth: 160, textTransform: 'capitalize' },
   digestProgressCard: {
     position: 'relative',
     zIndex: 100,
