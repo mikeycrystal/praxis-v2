@@ -11,7 +11,7 @@ export function BiggerPictureButton({ data, articleId, articleImage, stopFlipPro
   data: BiggerPicture; articleId: string; articleImage: string | null | undefined;
   stopFlipPropagation: (event: GestureResponderEvent) => void;
 }) {
-  const outlets = data.outlets.map((name) => ({ name, logo: getSourceLogo(name) }))
+  const outlets = data.outlets.slice(0, 4).map((name) => ({ name, logo: getSourceLogo(name) }))
     .filter((outlet) => outlet.logo != null).slice(0, 4);
   const people = data.people.slice(0, 2);
   const points = [

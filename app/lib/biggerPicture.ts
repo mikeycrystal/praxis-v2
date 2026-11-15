@@ -3,6 +3,7 @@ import { getRecommenderConfig, getRecommenderHeaders } from './recommenderConfig
 type Entity = { entity_id: number; name: string; description?: string | null; salience: number };
 type GraphArticle = { article_id: number; publisher: string | null; image_url: string | null };
 type ArticleFocus = {
+  article_id: number; publisher: string | null;
   cluster_id: number | null; cluster_size: number | null;
   image_url: string | null; entities: Entity[];
 };
@@ -38,26 +39,54 @@ export const shortPersonName = (name: string) =>
 
 async function load(id: string): Promise<BiggerPicture | null> {
   const focus = await get<ArticleFocus>('/v1/graph/article/' + encodeURIComponent(id));
-  const entities = [...focus.entities].sort((a, b) => b.salience - a.salience);
-  const entityCoverage = () => entities[0]
-    ? get<Coverage>('/v1/graph/entity/' + entities[0].entity_id + '?recency_days=30&limit=100')
-    : Promise.resolve(null);
-  let coverage = focus.cluster_id != null && (focus.cluster_size ?? 0) <= 300
-    ? await get<Coverage>('/v1/graph/cluster/' + focus.cluster_id + '?limit=100')
-    : await entityCoverage();
-  if (coverage && (coverage.size ?? 0) > 300) coverage = await entityCoverage();
-  if (!coverage) return null;
-  const publishers = new Map<string, string>();
-  for (const article of coverage.articles) {
-    const name = article.publisher?.trim();
-    if (name) publishers.set(name.toLowerCase().replace(/^the\s+/, ''), name);
-  }
-  const outlets = [...publishers.values()];
+  const entities = [...focus.entities].sort((a, b) => b.salience - a.salience).slice(0, 3);
+  const publisherKey = (name: string) => name.toLowerCase().replace(/^the\s+/, '');
+  const outletsFor = (articles: GraphArticle[]) => {
+    const publishers = new Map<string, { name: string; count: number }>();
+    for (const article of articles) {
+      const name = article.publisher?.trim();
+      if (!name) continue;
+      const key = publisherKey(name);
+      const entry = publishers.get(key);
+      if (entry) entry.count++;
+      else publishers.set(key, { name, count: 1 });
+    }
+    return [...publishers.values()].sort((a, b) => b.count - a.count).map(({ name }) => name);
+  };
+  const coEntityStory = async (days: number) => {
+    const lists = await Promise.all(entities.map((entity) =>
+      get<Coverage>('/v1/graph/entity/' + entity.entity_id + '?recency_days=' + days + '&limit=200')));
+    const matches = new Map<number, { article: GraphArticle; count: number }>();
+    for (const list of lists) {
+      for (const article of new Map(list.articles.map((article) => [article.article_id, article])).values()) {
+        const entry = matches.get(article.article_id);
+        if (entry) entry.count++;
+        else matches.set(article.article_id, { article, count: 1 });
+      }
+    }
+    const story = new Map([...matches].filter(([, entry]) => entry.count >= 2)
+      .map(([id, entry]) => [id, entry.article]));
+    story.set(focus.article_id, focus);
+    return [...story.values()];
+  };
+  let articles = await coEntityStory(3);
+  if (outletsFor(articles).length < 3) articles = await coEntityStory(7);
+  let outlets = outletsFor(articles);
   if (outlets.length < 3) return null;
+  if (focus.cluster_id != null && (focus.cluster_size ?? 0) >= 3 && (focus.cluster_size ?? 0) <= 150) {
+    const cluster = await get<Coverage>('/v1/graph/cluster/' + focus.cluster_id + '?limit=150');
+    const clusterArticles = [...new Map(cluster.articles.map((article) => [article.article_id, article])).values()];
+    const clusterOutlets = outletsFor(clusterArticles);
+    const size = cluster.size ?? clusterArticles.length;
+    if (size >= 3 && size <= 150 && clusterOutlets.length > outlets.length) {
+      articles = clusterArticles;
+      outlets = clusterOutlets;
+    }
+  }
   return {
     outlets,
     people: entities.filter(isPerson).slice(0, 3).map((entity) => entity.name),
-    image: coverage.articles.find((article) => String(article.article_id) !== id && article.image_url)?.image_url
+    image: articles.find((article) => String(article.article_id) !== id && article.image_url)?.image_url
       ?? focus.image_url,
   };
 }
