@@ -48,6 +48,7 @@ export type AnalyticsEventName =
   | 'ai_analysis_open'
   | 'preferences_apply'
   | 'feed_load'
+  | 'bigger_picture_open'
   | 'category_row_tap'
   | 'ui_stall'
   | 'app_error';
@@ -145,6 +146,7 @@ const ARTICLE_EVENTS = new Set<AnalyticsEventName>([
   'bookmark_add',
   'bookmark_remove',
   'ai_analysis_open',
+  'bigger_picture_open',
 ]);
 
 type TrackOverrides = {

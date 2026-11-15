@@ -1,3 +1,6 @@
+import { useBiggerPictureFlag } from '../../hooks/useBiggerPictureFlag';
+import { getBiggerPicture, type BiggerPicture } from '../../lib/biggerPicture';
+import { BiggerPictureButton } from './BiggerPictureButton';
 import { memo, useEffect, useRef, useState } from 'react';
 import {
   View,
@@ -109,6 +112,18 @@ export const ArticleCard = memo(function ArticleCard({
   const translateX = externalSwipeX ?? internalTranslateX;
   const isSwipeDrivenByParent = Boolean(externalSwipeX);
   const [isFlipped, setIsFlipped] = useState(false);
+  const biggerPictureEnabled = useBiggerPictureFlag();
+  const [biggerPicture, setBiggerPicture] = useState<{ id: string; data: BiggerPicture } | null>(null);
+  const picture = biggerPictureEnabled && biggerPicture?.id === String(article.id)
+    ? biggerPicture.data : null;
+  useEffect(() => {
+    if (!biggerPictureEnabled || !isFlipped) return;
+    let cancelled = false;
+    void getBiggerPicture(String(article.id)).then((data) => {
+      if (!cancelled && data) setBiggerPicture({ id: String(article.id), data });
+    });
+    return () => { cancelled = true; };
+  }, [article.id, biggerPictureEnabled, isFlipped]);
   const [openInsightId, setOpenInsightId] = useState<string | null>(null);
   const [hasImageLoadError, setHasImageLoadError] = useState(false);
   const flipAnim = useRef(new Animated.Value(0)).current;
@@ -430,7 +445,7 @@ export const ArticleCard = memo(function ArticleCard({
 
           <ScrollView
             style={s.backScroll}
-            contentContainerStyle={s.backScrollContent}
+            contentContainerStyle={[s.backScrollContent, picture ? { paddingBottom: 110 } : null]}
             showsVerticalScrollIndicator={false}
           >
             {primaryInsightRows.length > 0 ? (
@@ -518,6 +533,10 @@ export const ArticleCard = memo(function ArticleCard({
               </View>
             ) : null}
           </ScrollView>
+          {picture ? (
+            <BiggerPictureButton data={picture} articleId={String(article.id)}
+              articleImage={article.image_url} stopFlipPropagation={stopFlipPropagation} />
+          ) : null}
         </Animated.View>
       </Pressable>
 

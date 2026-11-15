@@ -1,3 +1,4 @@
+import { useBiggerPictureFlagController } from '../hooks/useBiggerPictureFlag';
 import {
   memo,
   useEffect,
@@ -448,6 +449,7 @@ export default function FeedScreen() {
   }, []);
   const lastHandledRequestNonceRef = useRef<number | null>(null);
   const activeQuery = preferences.activeQuery;
+  useBiggerPictureFlagController(user?.id, isGuestMode);
   // Server flag 'category_row', held in state only (never persisted), so a
   // server-side off switch lands on the next launch. null = not known yet.
   const [isCategoryRowEnabled, setIsCategoryRowEnabled] = useState<boolean | null>(
