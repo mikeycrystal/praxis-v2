@@ -27,8 +27,8 @@ async function run(focusValue, lists, cluster) {
     const [, eid, days] = path.match(/entity\/(\d+)\?recency_days=(\d+)/);
     return { ok: true, json: async () => ({ articles: lists[days][eid - 1] }) };
   });
-  const pending = api.getBiggerPicture('1');
-  assert.equal(pending, api.getBiggerPicture('1'));
+  const pending = api.loadStory('1');
+  assert.equal(pending, api.loadStory('1'));
   return { result: await pending, calls };
 }
 async function tests() {
@@ -37,6 +37,8 @@ async function tests() {
   let { result, calls } = await run(focus, { 3: normal });
   assert.deepEqual(Array.from(result.outlets), ['A', 'B', 'Focus']);
   assert.equal(result.people.length, 3);
+  assert.equal(result.articles.length, 4);
+  assert.equal(Object.keys(result.outletArticles).length, 3);
   assert.equal(calls.length, 4);
   assert(calls.slice(1).every((p) => p.endsWith('recency_days=3&limit=200')));
   ({ result, calls } = await run(focus, { 3: [[], [], []], 7: normal }));
@@ -70,15 +72,15 @@ async function tests() {
     await new Promise((resolve) => releases.push(resolve));
     return { ok: true, json: async () => ({ articles: normal[index] || [] }) };
   });
-  const parallelResult = parallel.getBiggerPicture('1');
+  const parallelResult = parallel.loadStory('1');
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(started, 3);
   releases.forEach((resolve) => resolve());
   await parallelResult;
   let requests = 0;
   const failed = loader(async () => { requests++; throw Error('offline'); });
-  assert.equal(await failed.getBiggerPicture('1'), null);
-  assert.equal(await failed.getBiggerPicture('1'), null); assert.equal(requests, 1);
+  assert.equal(await failed.loadStory('1'), null);
+  assert.equal(await failed.loadStory('1'), null); assert.equal(requests, 1);
   console.log('PASS: intersection, unique list membership, focus inclusion, ranking, top-three people, retry, hide, cluster bounds/preference, cache, fail closed');
 }
 async function live() {
@@ -95,7 +97,7 @@ async function live() {
       responses.push({ path: new URL(url).pathname + new URL(url).search, data });
       return { ok: response.ok, json: async () => data };
     }, { apiBaseUrl: base, headers: { 'X-API-Key': key } });
-    const result = await api.getBiggerPicture(id);
+    const result = await api.loadStory(id);
     const entityLists = responses.filter((r) => r.path.includes('/entity/'));
     const days = entityLists.at(-1)?.path.match(/recency_days=(\d+)/)?.[1];
     const lists = entityLists.filter((r) => r.path.includes('recency_days=' + days + '&'));
@@ -107,11 +109,14 @@ async function live() {
     storyArticles.push(responses[0].data);
     const outletCount = (articles) => new Set(articles.map((a) => a.publisher?.trim().toLowerCase().replace(/^the\s+/, '')).filter(Boolean)).size;
     const useCluster = cluster && cluster.size >= 3 && cluster.size <= 150 && outletCount(cluster.articles) > outletCount(storyArticles);
-    console.log(JSON.stringify({ id, days, coEntityArticles: ids.size, coEntityOutlets: outletCount(storyArticles),
+    const topicArticles = await api.searchTopicArticles('U.S.-China Summits');
+    const topicRows = Array.isArray(topicArticles) ? topicArticles : topicArticles.articles ?? topicArticles.results ?? [];
+    const topicWeek = topicRows.filter((a) => { const ts = Date.parse(a.ts_pub ?? ''); return Number.isFinite(ts) && ts >= Date.now() - 7 * 86400000; });
+    console.log(JSON.stringify({ id, outlets: result?.outlets, people: result?.people, topics: result?.topics,
+      coEntityArticles: ids.size, coEntityOutlets: outletCount(storyArticles),
       selectedArticles: useCluster ? new Set(cluster.articles.map((a) => a.article_id)).size : ids.size,
-      selectedSource: useCluster ? 'cluster' : 'co-entity', outlets: result?.outlets.length ?? 0,
-      people: result?.people, topFour: result?.outlets.slice(0, 4),
-      clusterSize: responses[0]?.data.cluster_size, requests: responses.length }));
+      selectedSource: useCluster ? 'cluster' : 'co-entity', clusterSize: responses[0]?.data.cluster_size,
+      requests: responses.length, topicTap: { name: 'U.S.-China Summits', matchesWithin7Days: topicWeek.length, sampleTitles: topicWeek.slice(0, 5).map((a) => a.title) } }));
   }
 }
 (async () => { await tests(); if (process.argv.includes('--live')) await live(); })().catch(() => {

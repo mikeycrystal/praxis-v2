@@ -1,7 +1,7 @@
 import { StyleSheet, Text, TouchableOpacity, View, type GestureResponderEvent } from 'react-native';
 import { Image } from 'expo-image';
 import Svg, { Line } from 'react-native-svg';
-import * as WebBrowser from 'expo-web-browser';
+import { router } from 'expo-router';
 import { getSourceLogo } from '../../lib/sourceLogos';
 import { trackEvent } from '../../lib/analytics';
 import { shortPersonName, type BiggerPicture } from '../../lib/biggerPicture';
@@ -29,15 +29,7 @@ export function BiggerPictureButton({ data, articleId, articleImage, stopFlipPro
       onPress={(event) => {
         stopFlipPropagation(event);
         void trackEvent('bigger_picture_open', { article_id: articleId });
-        void WebBrowser.openBrowserAsync(
-          'https://www.praxismedia.us/bigger-picture/' + encodeURIComponent(articleId) + '?app=1',
-          {
-            toolbarColor: '#F7F3EA', secondaryToolbarColor: '#F7F3EA',
-            controlsColor: '#5F7F4D', dismissButtonStyle: 'close',
-            presentationStyle: WebBrowser.WebBrowserPresentationStyle.OVER_FULL_SCREEN,
-            enableBarCollapsing: true, showTitle: true, enableDefaultShareMenuItem: true,
-          },
-        ).catch(() => {});
+        router.push({ pathname: '/bigger-picture/[id]', params: { id: articleId } } as any);
       }}
     >
       <View style={s.graph} pointerEvents="none">

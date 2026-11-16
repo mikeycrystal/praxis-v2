@@ -49,6 +49,10 @@ export type AnalyticsEventName =
   | 'preferences_apply'
   | 'feed_load'
   | 'bigger_picture_open'
+  | 'bigger_picture_tap'
+  | 'bigger_picture_toggle'
+  | 'bigger_picture_read'
+  | 'bigger_picture_add_topic'
   | 'category_row_tap'
   | 'ui_stall'
   | 'app_error';

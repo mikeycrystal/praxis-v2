@@ -1,14 +1,15 @@
 import { getRecommenderConfig, getRecommenderHeaders } from './recommenderConfig';
 
 type Entity = { entity_id: number; name: string; description?: string | null; salience: number };
-type GraphArticle = { article_id: number; publisher: string | null; image_url: string | null };
+export type StoryArticle = { article_id: number; title: string; publisher: string | null; image_url: string | null; ts_pub: string | null; x: number | null; y: number | null; url: string | null };
+type GraphArticle = Partial<StoryArticle> & { article_id: number; publisher: string | null; image_url: string | null };
 type ArticleFocus = {
   article_id: number; publisher: string | null;
   cluster_id: number | null; cluster_size: number | null;
   image_url: string | null; entities: Entity[];
 };
 type Coverage = { size?: number; articles: GraphArticle[] };
-export type BiggerPicture = { outlets: string[]; people: string[]; image: string | null };
+export type BiggerPicture = { outlets: string[]; people: string[]; image: string | null; articles: StoryArticle[]; outletArticles: Record<string, StoryArticle[]>; entities: Entity[]; topics: string[] };
 const cache = new Map<string, Promise<BiggerPicture | null>>();
 
 async function get<T>(path: string): Promise<T> {
@@ -38,7 +39,7 @@ export const shortPersonName = (name: string) =>
   /^Xi\s/i.test(name) ? 'Xi' : name.trim().split(/\s+/).at(-1)!;
 
 async function load(id: string): Promise<BiggerPicture | null> {
-  const focus = await get<ArticleFocus>('/v1/graph/article/' + encodeURIComponent(id));
+  const focus = await get<ArticleFocus & Partial<StoryArticle> & { topics?: Array<string | { name?: string }> }>('/v1/graph/article/' + encodeURIComponent(id));
   const entities = [...focus.entities].sort((a, b) => b.salience - a.salience).slice(0, 3);
   const publisherKey = (name: string) => name.toLowerCase().replace(/^the\s+/, '');
   const outletsFor = (articles: GraphArticle[]) => {
@@ -83,11 +84,18 @@ async function load(id: string): Promise<BiggerPicture | null> {
       outlets = clusterOutlets;
     }
   }
+  const normalizedArticles = articles.map((a) => ({ article_id: a.article_id, title: a.title ?? '', publisher: a.publisher, image_url: a.image_url, ts_pub: a.ts_pub ?? null, x: a.x ?? null, y: a.y ?? null, url: a.url ?? null }));
+  const outletArticles: Record<string, StoryArticle[]> = {};
+  for (const article of normalizedArticles) if (article.publisher) (outletArticles[article.publisher] ??= []).push(article);
   return {
     outlets,
     people: entities.filter(isPerson).slice(0, 3).map((entity) => entity.name),
     image: articles.find((article) => String(article.article_id) !== id && article.image_url)?.image_url
       ?? focus.image_url,
+    articles: normalizedArticles,
+    outletArticles,
+    entities,
+    topics: (focus.topics ?? []).map((topic) => typeof topic === 'string' ? topic : topic.name ?? '').filter(Boolean),
   };
 }
 
@@ -99,3 +107,16 @@ export function getBiggerPicture(id: string) {
   }
   return pending;
 }
+
+export const loadStory = getBiggerPicture;
+
+const keyedCache = new Map<string, Promise<any>>();
+const cachedGet = <T,>(key: string, path: string) => {
+  let pending = keyedCache.get(key);
+  if (!pending) { pending = get<T>(path); keyedCache.set(key, pending); }
+  return pending as Promise<T>;
+};
+export type EntityCoverage = { articles: StoryArticle[]; co_entities: Entity[]; description?: string | null };
+export const loadEntity = (eid: number) => cachedGet<EntityCoverage>(`entity:${eid}`, `/v1/graph/entity/${eid}?recency_days=7&limit=60`);
+export const searchTopicArticles = (name: string) => cachedGet<any>(`topic-articles:${name.toLowerCase()}`, `/v1/articles/search?q=${encodeURIComponent(name)}&limit=40`);
+export const searchTopicDescription = (name: string) => cachedGet<any>(`topic-description:${name.toLowerCase()}`, `/v1/topics/search?q=${encodeURIComponent(name)}&limit=5`);

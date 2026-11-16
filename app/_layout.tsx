@@ -96,6 +96,7 @@ function RootRedirect() {
     const inChat = segments[0] === 'chat';
     const inStory = segments[0] === 'story';
     const inAcross = segments[0] === 'across';
+    const inBiggerPicture = segments[0] === 'bigger-picture';
     const tabAliasSegments = new Set(['saved', 'graph', 'profile', 'search', 'social', 'topics']);
     const inTabAlias = tabAliasSegments.has(segments[0] ?? '');
     // Settings → Reset Onboarding sends a signed-in user to (auth)/onboarding;
@@ -104,7 +105,7 @@ function RootRedirect() {
     // The recovery link signs the user in before they choose a new password;
     // keep them on the reset screen instead of bouncing to the feed.
     const inPasswordReset = (inAuth || (segments as string[])[0] === 'auth') && (segments as string[])[1] === 'reset-password';
-    const inAppShell = inTabs || inTabAlias || inModal || inArticle || inChat || inStory || inAcross || inOnboarding || inPasswordReset;
+    const inAppShell = inTabs || inTabAlias || inModal || inArticle || inChat || inStory || inAcross || inBiggerPicture || inOnboarding || inPasswordReset;
 
     if (!session && !isGuestMode) {
       if (!inAuth && !inPasswordReset) router.replace('/login');
@@ -209,6 +210,7 @@ export default function RootLayout() {
             <Stack.Screen name="(tabs)" options={{ animation: 'fade' }} />
             <Stack.Screen name="across" options={{ presentation: 'card', animation: 'slide_from_right' }} />
             <Stack.Screen name="article/[id]" options={{ presentation: 'card', animation: 'slide_from_right' }} />
+            <Stack.Screen name="bigger-picture/[id]" options={{ headerShown: false, presentation: 'fullScreenModal', gestureEnabled: true }} />
             <Stack.Screen name="story/[id]" options={{ animation: 'none' }} />
             <Stack.Screen name="article/ai-analysis" options={{ presentation: 'modal' }} />
             <Stack.Screen name="modal/profile" options={{ presentation: 'modal' }} />
