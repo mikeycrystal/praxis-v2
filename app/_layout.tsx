@@ -210,7 +210,7 @@ export default function RootLayout() {
             <Stack.Screen name="(tabs)" options={{ animation: 'fade' }} />
             <Stack.Screen name="across" options={{ presentation: 'card', animation: 'slide_from_right' }} />
             <Stack.Screen name="article/[id]" options={{ presentation: 'card', animation: 'slide_from_right' }} />
-            <Stack.Screen name="bigger-picture/[id]" options={{ headerShown: false, presentation: 'fullScreenModal', gestureEnabled: true }} />
+            <Stack.Screen name="bigger-picture/[id]" options={{ headerShown: false, presentation: 'card', animation: 'slide_from_bottom', gestureEnabled: true }} />
             <Stack.Screen name="story/[id]" options={{ animation: 'none' }} />
             <Stack.Screen name="article/ai-analysis" options={{ presentation: 'modal' }} />
             <Stack.Screen name="modal/profile" options={{ presentation: 'modal' }} />

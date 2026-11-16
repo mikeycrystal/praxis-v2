@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Dimensions,
@@ -8,7 +8,7 @@ import {
 } from "react-native";
 
 import { Image } from "expo-image";
-import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import { Gesture } from "react-native-gesture-handler";
 import Animated, {
   Easing,
   runOnJS,
@@ -27,9 +27,10 @@ import {
   searchTopicArticles,
   searchTopicDescription,
   StoryArticle,
+  loadArticleDetails,
   shortPersonName,
 } from "../../lib/biggerPicture";
-import { outletDisplayName, outletNodes } from "../../lib/biggerPictureLayout";
+import { layoutStoryArticles, outletDisplayName } from "../../lib/biggerPictureLayout";
 import { trackEvent } from "../../lib/analytics";
 import { useNewsPreferences } from "../../context/NewsPreferencesContext";
 import {
@@ -46,6 +47,7 @@ import {
 } from "./Nodes";
 import { getSourceLogo } from "../../lib/sourceLogos";
 import { GraphCanvas, Header, Sheet, Trail } from "./GraphChrome";
+import { SourcesMap } from "./SourcesMap";
 
 const COLORS = {
   bg: "#F7F3EA",
@@ -81,12 +83,16 @@ export function BiggerPictureGraph({
   const [topicDescription, setTopicDescription] = useState("");
   const [related, setRelated] = useState<string[]>([]);
   const [added, setAdded] = useState(false);
+  const [articleDetails, setArticleDetails] = useState<StoryArticle[]>([]);
   const { width, height } = Dimensions.get("window");
   const mapHeight = Math.max(330, height - insets.top - 58 - 174);
   const sheetHeight = useSharedValue(170);
   const panStartHeight = useSharedValue(170);
   const flightX = useSharedValue(0);
   const flightY = useSharedValue(0);
+  const mapScale = useSharedValue(1);
+  const mapX = useSharedValue(0);
+  const mapY = useSharedValue(0);
   const flightStyle = useAnimatedStyle(() => ({
     left: flightX.value,
     top: flightY.value,
@@ -97,7 +103,7 @@ export function BiggerPictureGraph({
     sheetHeight.value = withSpring(next, { damping: 24, stiffness: 210 });
     setExpanded(!expanded);
   }, [expanded, height, sheetHeight]);
-  const pan = Gesture.Pan()
+  const pan = Gesture.Pan().activeOffsetY([-10, 10])
     .onStart(() => {
       panStartHeight.value = sheetHeight.value;
     })
@@ -135,10 +141,38 @@ export function BiggerPictureGraph({
     };
   }, [story, articleId, width, mapHeight]);
 
+  useEffect(() => {
+    let current = true;
+    const ordered = [...story.articles].sort((a, b) => Date.parse(b.ts_pub ?? "") - Date.parse(a.ts_pub ?? ""));
+    const first = new Set<string>();
+    const firstByOutlet = ordered.filter((article) => {
+      const key = article.publisher?.toLowerCase() ?? String(article.article_id);
+      if (first.has(key)) return false;
+      first.add(key);
+      return true;
+    });
+    const firstIds = new Set(firstByOutlet.map((article) => article.article_id));
+    const candidates = firstByOutlet.concat(ordered.filter((article) => !firstIds.has(article.article_id))).slice(0, 12);
+    void Promise.all(candidates.map((article) => loadArticleDetails(article.article_id).catch(() => article)))
+      .then((values) => { if (current) setArticleDetails(values); });
+    return () => { current = false; };
+  }, [story]);
+
+  const sourceLayout = useMemo(
+    () => layoutStoryArticles(articleDetails.length ? articleDetails : story.articles, width, mapHeight, undefined, story.articles),
+    [articleDetails, story.articles, width, mapHeight],
+  );
+
   const nodes = useMemo<GraphNode[]>(() => {
     const center = active
       ? { x: width / 2, y: mapHeight * 0.5 }
       : { x: rootHub.x, y: rootHub.y };
+    if (active?.kind === "story" && active.key.startsWith("article-node-")) {
+      return sourceLayout.filter((item) => item.article.article_id !== active.article?.article_id).map((item) => ({
+        key: `article-node-${item.article.article_id}`, kind: "story", label: outletDisplayName(item.article.publisher ?? "Source"),
+        article: item.article, image: item.article.image_url, x: item.x, y: item.y, count: 1,
+      }));
+    }
     if (active?.kind === "outlet") {
       return (story.outletArticles[active.sourceKey ?? active.label] ?? [])
         .slice(0, 8)
@@ -245,47 +279,11 @@ export function BiggerPictureGraph({
         }));
       return [rootHub, ...people, ...topics];
     }
-    const rankedOutlets = [...story.outlets]
-      .sort(
-        (a, b) =>
-          (story.outletArticles[b]?.length ?? 0) -
-            (story.outletArticles[a]?.length ?? 0) || a.localeCompare(b),
-      )
-      .slice(0, 10);
-    const outletPositions = outletNodes(
-      rankedOutlets,
-      story.outletArticles,
-      width,
-      mapHeight,
-    );
-    const outlets: GraphNode[] = outletPositions.map(
-      ({ name, count, x, y }, i) => ({
-        key: `outlet-${name}`,
-        kind: "outlet",
-        label: outletDisplayName(name),
-        sourceKey: name,
-        count,
-        article: story.outletArticles[name]?.[0],
-        animationDelay: i * 30,
-        x,
-        y,
-      }),
-    );
-    const own = story.articles.find(
-      (article) => String(article.article_id) === articleId,
-    );
-    const ownNode: GraphNode | null = own
-      ? {
-          key: `mine-${own.article_id}`,
-          kind: "story",
-          label: "You read this",
-          article: own,
-          image: own.image_url,
-          x: width / 2 + 96,
-          y: rootHub.y + 20,
-        }
-      : null;
-    return [rootHub, ...outlets, ...(ownNode ? [ownNode] : [])];
+    return [rootHub, ...sourceLayout.map(({ article, x, y }) => ({
+      key: `article-node-${article.article_id}`, kind: "story" as const,
+      label: outletDisplayName(article.publisher ?? "Source"), article,
+      image: article.image_url, x, y,
+    }))];
   }, [
     active,
     detail,
@@ -297,6 +295,7 @@ export function BiggerPictureGraph({
     mapHeight,
     rootHub,
     articleId,
+    sourceLayout,
   ]);
 
   const focused = active
@@ -315,11 +314,15 @@ export function BiggerPictureGraph({
         ? (detail?.articles ?? [])
         : active?.kind === "topic"
           ? topicStories
+          : active?.kind === "story" && active.key.startsWith("article-node-")
+            ? (active.article ? [active.article] : [])
           : story.articles;
   const personDisplayName = active?.kind === "person" ? active.label : "";
   const title =
     active?.kind === "person"
       ? personDisplayName
+      : active?.kind === "story" && active.key.startsWith("article-node-")
+        ? (active.article?.title ?? "Story")
       : active?.kind === "outlet"
         ? (articles[0]?.title ?? outletDisplayName(active.label))
         : active?.kind === "topic"
@@ -332,6 +335,8 @@ export function BiggerPictureGraph({
         ? "PERSON"
         : active?.kind === "outlet"
           ? `${outletDisplayName(active.label).toUpperCase()} · ${articles.length} ARTICLES ON THIS STORY`
+          : active?.kind === "story" && active.key.startsWith("article-node-")
+            ? `${active.article?.publisher ?? "SOURCE"} · ARTICLE ON THIS STORY`
           : `STORY · ${story.articles.length} ARTICLES · ${story.outlets.length} OUTLETS`;
   const rootDescription = active?.kind === "outlet" ? "" : undefined;
 
@@ -359,7 +364,7 @@ export function BiggerPictureGraph({
       params: {
         id: String(article.article_id),
         title: article.title,
-        lede: "",
+        lede: article.meta?.summary ?? "",
         image_url: article.image_url ?? "",
         url: article.url ?? "",
         publisher_name: article.publisher ?? "",
@@ -369,15 +374,15 @@ export function BiggerPictureGraph({
         y: article.y == null ? "" : String(article.y),
         category: "",
         topics: "[]",
-        x_explanation: "",
-        y_explanation: "",
+        x_explanation: article.meta?.x_explanation ?? "",
+        y_explanation: article.meta?.y_explanation ?? "",
       },
     });
   }, []);
 
   const tap = useCallback(
     async (node: GraphNode) => {
-      if (node.kind === "story" && node.article) {
+      if (node.kind === "story" && node.article && !(view === "sources" && node.key.startsWith("article-node-"))) {
         openArticle(node.article);
         return;
       }
@@ -467,10 +472,16 @@ export function BiggerPictureGraph({
         setFlightNode(null);
       }
     },
-    [trail, width, mapHeight, flightX, flightY, story, openArticle],
+    [trail, width, mapHeight, flightX, flightY, story, openArticle, view],
   );
 
   const back = useCallback(() => {
+    if (active?.kind === "story" && active.key.startsWith("article-node-")) {
+      setActive(null);
+      setTrail([]);
+      setExpanded(false);
+      return;
+    }
     if (!trail.length) {
       onClose();
       return;
@@ -479,7 +490,7 @@ export function BiggerPictureGraph({
     setTrail(next);
     setActive(next.at(-1) ?? null);
     setDetail(null);
-  }, [trail, onClose]);
+  }, [trail, onClose, active]);
   const setSegment = useCallback(
     (next: ViewKind) => {
       reset(next);
@@ -501,6 +512,16 @@ export function BiggerPictureGraph({
     setAdded(true);
     void trackEvent("bigger_picture_add_topic", { topic: active.label });
   }, [active, applyQueryPreferences]);
+  const selectSourceArticle = useCallback((placed: (typeof sourceLayout)[number]) => {
+    const node: GraphNode = { key: `article-node-${placed.article.article_id}`, kind: "story", label: placed.article.publisher ?? "Source", article: placed.article, x: placed.x, y: placed.y };
+    setActive(node);
+    setTrail([node]);
+    setExpanded(false);
+    void loadArticleDetails(placed.article.article_id).then((article) => {
+      setActive((current) => current?.article?.article_id === article.article_id ? { ...current, article } : current);
+    }).catch(() => undefined);
+    void trackEvent("bigger_picture_tap", { kind: "article" });
+  }, []);
 
   return (
     <View style={styles.root}>
@@ -525,7 +546,18 @@ export function BiggerPictureGraph({
             setActive(next.at(-1) ?? null);
           }}
         />
-        <GraphCanvas
+        {view === "sources" ? <SourcesMap
+          nodes={sourceLayout}
+          width={width}
+          height={mapHeight}
+          selectedId={active?.kind === "story" && active.key.startsWith("article-node-") ? active.article?.article_id : undefined}
+          ownId={articleId}
+          ownImage={rootHub.image}
+          onSelect={selectSourceArticle}
+          mapScale={mapScale}
+          mapX={mapX}
+          mapY={mapY}
+        /> : <GraphCanvas
           key={active?.key ?? view}
           width={width}
           height={mapHeight}
@@ -571,10 +603,10 @@ export function BiggerPictureGraph({
                         : 1.5,
             dashed: active?.kind === "topic" && node.kind === "topic",
           }))}
-        />
-        {!active && view === "sources" && <HubNode node={rootHub} />}
+        />}
+        {!active && view === "sources" && false && <HubNode node={rootHub} />}
         {!active && view === "topics" && <HubNode node={rootHub} />}
-        {active?.kind === "topic" && (
+        {view === "topics" && active?.kind === "topic" && (
           <View
             style={[
               styles.topicHub,
@@ -597,13 +629,13 @@ export function BiggerPictureGraph({
             </Text>
           </View>
         )}
-        {active?.kind === "person" && (
+        {view === "topics" && active?.kind === "person" && (
           <PersonNode
             node={{ ...active, x: width / 2, y: mapHeight / 2 }}
             onPress={() => undefined}
           />
         )}
-        {active && active.kind !== "topic" && active.kind !== "person" && (
+        {view === "topics" && active && active.kind !== "topic" && active.kind !== "person" && (
           <HubNode
             node={{
               ...active,
@@ -616,7 +648,7 @@ export function BiggerPictureGraph({
             label={active.label}
           />
         )}
-        {edges.map((node) => {
+        {view === "topics" && edges.map((node) => {
           const onPress = () => void tap(node);
           if (node.kind === "outlet")
             return (
@@ -633,7 +665,7 @@ export function BiggerPictureGraph({
             return <TopicPill key={node.key} node={node} onPress={onPress} />;
           return <StoryBubble key={node.key} node={node} onPress={onPress} />;
         })}
-        {flightNode && (
+        {view === "topics" && flightNode && (
           <Animated.View
             pointerEvents="none"
             style={[
@@ -676,7 +708,6 @@ export function BiggerPictureGraph({
         )}
         {notice ? <Text style={styles.toast}>{notice}</Text> : null}
       </Animated.View>
-      <GestureDetector gesture={pan}>
         <Animated.View style={[styles.sheet, sheetGestureStyle]}>
           <Sheet
             kicker={kicker}
@@ -686,6 +717,8 @@ export function BiggerPictureGraph({
                 ? topicDescription
                 : active?.kind === "person"
                   ? (detail?.description ?? undefined)
+                  : active?.kind === "story" && active.key.startsWith("article-node-")
+                    ? undefined
                   : rootDescription
             }
             expanded={expanded}
@@ -699,6 +732,8 @@ export function BiggerPictureGraph({
                   }
                 : active?.kind === "outlet"
                   ? { label: articles.length > 1 ? "Read ›" : "Read article ›" }
+                  : active?.kind === "story" && active.key.startsWith("article-node-")
+                    ? { label: "Read ›" }
                   : !active
                     ? { label: "Read your article ›" }
                     : undefined
@@ -711,11 +746,12 @@ export function BiggerPictureGraph({
                   : () => articles[0] && openArticle(articles[0])
             }
             onToggle={toggleSheet}
+            onPan={pan}
             storyRoot={!active}
             groups={`${story.articles.length} articles from ${story.outlets.length} outlets`}
+            detailArticle={active?.kind === "story" && active.key.startsWith("article-node-") ? active.article : undefined}
           />
         </Animated.View>
-      </GestureDetector>
     </View>
   );
 }

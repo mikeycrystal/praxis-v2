@@ -16,6 +16,7 @@ export default function BiggerPictureScreen() {
   useEffect(()=>{if(isPreview)return;const timer=setTimeout(()=>{if(!enabled)router.back();},800);return()=>clearTimeout(timer);},[enabled,isPreview]);
   useEffect(()=>{void trackEvent('page_view',{page:'bigger_picture'});},[]);
   if(!isPreview&&!enabled)return <View style={{flex:1,backgroundColor:'#F7F3EA'}}/>;
-  if(!story)return <View style={{flex:1,backgroundColor:'#F7F3EA',alignItems:'center',justifyContent:'center',gap:12}}>{failed?<><Text style={{color:'#625A51'}}>Couldn't load this story map.</Text><TouchableOpacity onPress={()=>router.back()}><Text style={{color:'#D9802E',fontWeight:'700'}}>Close</Text></TouchableOpacity></>:<ActivityIndicator color="#D9802E"/>}</View>;
-  return <BiggerPictureGraph story={story} articleId={id} onClose={()=>router.back()}/>;
+  const close = () => { if (router.canGoBack()) router.back(); else router.replace('/'); };
+  if(!story)return <View style={{flex:1,backgroundColor:'#F7F3EA',alignItems:'center',justifyContent:'center',gap:12}}>{failed?<><Text style={{color:'#625A51'}}>Couldn't load this story map.</Text><TouchableOpacity onPress={close}><Text style={{color:'#D9802E',fontWeight:'700'}}>Close</Text></TouchableOpacity></>:<ActivityIndicator color="#D9802E"/>}</View>;
+  return <BiggerPictureGraph story={story} articleId={id} onClose={close}/>;
 }

@@ -1,4 +1,4 @@
-import { outletDisplayName } from "../../lib/biggerPictureLayout";
+import { articleCoordinates, outletDisplayName } from "../../lib/biggerPictureLayout";
 import React, { Fragment } from "react";
 import {
   ScrollView,
@@ -8,8 +8,9 @@ import {
   View,
 } from "react-native";
 import { Image } from "expo-image";
-import Svg, { Line } from "react-native-svg";
+import Svg, { Circle, Line, Rect } from "react-native-svg";
 import Animated, { FadeIn } from "react-native-reanimated";
+import { GestureDetector } from "react-native-gesture-handler";
 
 const ink = "#2E2A25";
 export function GraphCanvas({
@@ -69,7 +70,7 @@ export function Header({
 }) {
   return (
     <View style={[styles.header, { height: 58 + top, paddingTop: top }]}>
-      <TouchableOpacity onPress={onBack} style={styles.icon}>
+      <TouchableOpacity onPress={onBack} hitSlop={12} style={[styles.icon, styles.headerTouch]}>
         <Text style={styles.back}>‹</Text>
       </TouchableOpacity>
       <View style={styles.segment}>
@@ -87,7 +88,7 @@ export function Header({
           </TouchableOpacity>
         ))}
       </View>
-      <TouchableOpacity onPress={onClose} style={styles.icon}>
+      <TouchableOpacity onPress={onClose} hitSlop={12} style={[styles.icon, styles.headerTouch]}>
         <Text style={styles.close}>×</Text>
       </TouchableOpacity>
     </View>
@@ -172,6 +173,8 @@ export function Sheet({
   onToggle,
   storyRoot = false,
   groups,
+  onPan,
+  detailArticle,
 }: {
   kicker: string;
   title: string;
@@ -184,22 +187,42 @@ export function Sheet({
   onToggle?: () => void;
   storyRoot?: boolean;
   groups?: string;
+  onPan?: any;
+  detailArticle?: any;
 }) {
   return (
     <>
       <View style={styles.sheetTop}>
-        <TouchableOpacity onPress={onToggle} style={styles.grabberArea}>
+        {onPan ? <GestureDetector gesture={onPan}><TouchableOpacity onPress={onToggle} style={styles.grabberArea}>
           <View style={styles.grabber} />
-        </TouchableOpacity>
+        </TouchableOpacity></GestureDetector> : <TouchableOpacity onPress={onToggle} style={styles.grabberArea}>
+          <View style={styles.grabber} />
+        </TouchableOpacity>}
         <Text style={styles.kicker}>{kicker}</Text>
         <Text numberOfLines={2} style={styles.sheetTitle}>
           {title}
         </Text>
         {description ? (
-          <Text numberOfLines={expanded ? 5 : 2} style={styles.description}>
+          <Text numberOfLines={expanded ? 50 : 2} style={styles.description}>
             {description}
           </Text>
         ) : null}
+        {detailArticle && expanded ? <View style={styles.detailBlock}>
+          <Text style={styles.detailMeta}>{detailArticle.publisher ?? "Source"}{detailArticle.ts_pub ? ` · ${new Date(detailArticle.ts_pub).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : ""}</Text>
+          <Text style={styles.description}>{detailArticle.meta?.summary || "Summary unavailable for this article."}</Text>
+          <Text style={styles.detailHeading}>Leaning</Text>
+          {detailArticle.meta?.x_explanation ? <Text style={styles.description}>{detailArticle.meta.x_explanation}</Text> : null}
+          {detailArticle.meta?.y_explanation ? <Text style={styles.description}>{detailArticle.meta.y_explanation}</Text> : null}
+          {!detailArticle.meta?.x_explanation && !detailArticle.meta?.y_explanation ? <Text style={styles.description}>Leaning notes are still being written for this article. The dot shows where it sits.</Text> : null}
+          <View style={styles.insetMap}>
+            <Svg width="100%" height="100%" viewBox="0 0 150 86">
+              <Rect width="150" height="86" rx="9" fill="#efe9df" />
+              <Line x1="75" y1="0" x2="75" y2="86" stroke="#bfb3a1" strokeDasharray="4 4" />
+              <Line x1="0" y1="43" x2="150" y2="43" stroke="#bfb3a1" strokeDasharray="4 4" />
+              <Circle cx={75 + articleCoordinates(detailArticle.x) * 0.69} cy={43 - articleCoordinates(detailArticle.y) * 0.37} r="5" fill="#D9802E" stroke="#fff" strokeWidth="2" />
+            </Svg>
+          </View>
+        </View> : null}
         {action && (
           <TouchableOpacity
             onPress={onAction}
@@ -242,7 +265,7 @@ export function Sheet({
                   ))}
                 </Fragment>
               ))
-            : articles.map((article) => (
+            : articles.filter((article) => article.article_id !== detailArticle?.article_id).map((article) => (
                 <ArticleRow
                   key={article.article_id}
                   article={article}
@@ -262,6 +285,8 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    zIndex: 20,
+    elevation: 20,
   },
   icon: {
     width: 40,
@@ -271,6 +296,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     backgroundColor: "#fff",
   },
+  headerTouch: { zIndex: 22, elevation: 22 },
   back: { color: ink, fontSize: 30, marginTop: -5 },
   close: { color: ink, fontSize: 25 },
   segment: {
@@ -340,6 +366,10 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   description: { color: "#756B60", fontSize: 12, marginTop: 5, lineHeight: 17 },
+  detailBlock: { paddingTop: 8 },
+  detailMeta: { color: "#82796D", fontSize: 11, fontWeight: "700", marginBottom: 8 },
+  detailHeading: { color: "#6f9a5c", fontFamily: "Georgia", fontWeight: "800", fontSize: 13, marginTop: 4 },
+  insetMap: { width: "100%", height: 86, marginTop: 10, borderRadius: 9, overflow: "hidden" },
   swipeHint: {
     color: "#938779",
     borderWidth: 1,

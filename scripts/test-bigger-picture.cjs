@@ -81,7 +81,31 @@ async function tests() {
   const failed = loader(async () => { requests++; throw Error('offline'); });
   assert.equal(await failed.loadStory('1'), null);
   assert.equal(await failed.loadStory('1'), null); assert.equal(requests, 1);
-  console.log('PASS: intersection, unique list membership, focus inclusion, ranking, top-three people, retry, hide, cluster bounds/preference, cache, fail closed');
+  const layoutSource = ts.transpileModule(fs.readFileSync('app/lib/biggerPictureLayout.ts', 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const layoutExports = {};
+  vm.runInNewContext(layoutSource, { exports: layoutExports, require: () => ({ getSourceLogo: () => null }) });
+  const fixture = Array.from({ length: 12 }, (_, i) => ({ article_id: i + 1, publisher: `Outlet ${i % 6}`,
+    title: `Article ${i + 1}`, ts_pub: new Date(1700000000000 + i * 1000).toISOString(), x: i % 2 ? 0.1 : -0.1, y: 0.2 }));
+  const placed = layoutExports.layoutStoryArticles(fixture, 390, 500);
+  assert.equal(placed.length, 12);
+  assert.equal(layoutExports.articleCoordinates(0), 0);
+  assert.equal(layoutExports.articleCoordinates(0.5), 50);
+  const secondPlacement = layoutExports.layoutStoryArticles(fixture, 390, 500);
+  assert.equal(JSON.stringify(placed), JSON.stringify(secondPlacement), 'article layout must be deterministic');
+  for (let i = 0; i < placed.length; i++) {
+    const a = placed[i];
+    const hubOverlapX = (a.width + 94) / 2 + 8 - Math.abs(a.x - 195);
+    const hubOverlapY = (a.height + 112) / 2 + 8 - Math.abs(a.y - 250);
+    assert(!(hubOverlapX > 0 && hubOverlapY > 0), `article ${a.article.article_id} overlaps story hub`);
+    for (let j = i + 1; j < placed.length; j++) {
+      const b = placed[j];
+      assert(!((a.width + b.width) / 2 + 8 > Math.abs(a.x - b.x) && (a.height + b.height) / 2 + 8 > Math.abs(a.y - b.y)),
+        `article chips ${a.article.article_id}/${b.article.article_id} overlap`);
+    }
+  }
+  console.log('PASS: story API rules, cache/failure behavior, lean coordinate conversion, deterministic placement, chip separation, and hub obstacle');
 }
 async function live() {
   const env = fs.readFileSync('.env.local', 'utf8');
@@ -98,6 +122,10 @@ async function live() {
       return { ok: response.ok, json: async () => data };
     }, { apiBaseUrl: base, headers: { 'X-API-Key': key } });
     const result = await api.loadStory(id);
+    const details = await Promise.all((result?.articles ?? []).slice(0, 12).map((article) => api.loadArticleDetails(article.article_id).catch(() => null)));
+    const probe = id === '304597' ? await api.loadArticleDetails(306386).catch(() => null) : null;
+    const probeSearch = probe ? await api.searchTopicArticles(probe.title).catch(() => null) : null;
+    const probeMatch = probeSearch && (Array.isArray(probeSearch) ? probeSearch : probeSearch.articles ?? probeSearch.results ?? []).find((a) => Number(a.article_id ?? a.id) === 306386);
     const entityLists = responses.filter((r) => r.path.includes('/entity/'));
     const days = entityLists.at(-1)?.path.match(/recency_days=(\d+)/)?.[1];
     const lists = entityLists.filter((r) => r.path.includes('recency_days=' + days + '&'));
@@ -116,9 +144,15 @@ async function live() {
       coEntityArticles: ids.size, coEntityOutlets: outletCount(storyArticles),
       selectedArticles: useCluster ? new Set(cluster.articles.map((a) => a.article_id)).size : ids.size,
       selectedSource: useCluster ? 'cluster' : 'co-entity', clusterSize: responses[0]?.data.cluster_size,
+      articleDetailFetch: { count: details.filter(Boolean).length, withMetaSummary: details.filter((a) => a?.meta?.summary).length,
+        withLeanExplanations: details.filter((a) => a?.meta?.x_explanation || a?.meta?.y_explanation).length,
+        samples: details.filter(Boolean).map((a) => ({ id: a.article_id, publisher: a.publisher, summary: Boolean(a.meta?.summary), xExplanation: Boolean(a.meta?.x_explanation), yExplanation: Boolean(a.meta?.y_explanation) })),
+        coordinateRange: details.filter(Boolean).map((a) => [a.x, a.y]) },
+      detailProbe: probe ? { id: probe.article_id, title: probe.title, hasSummary: Boolean(probe.meta?.summary), hasX: Boolean(probe.meta?.x_explanation), hasY: Boolean(probe.meta?.y_explanation), x: probe.x, y: probe.y } : undefined,
+      searchDetailProbe: probeMatch ? { id: probeMatch.article_id ?? probeMatch.id, hasMeta: Boolean(probeMatch.meta), hasSummary: Boolean(probeMatch.meta?.summary), hasX: Boolean(probeMatch.meta?.x_explanation), hasY: Boolean(probeMatch.meta?.y_explanation) } : null,
       requests: responses.length, topicTap: { name: 'U.S.-China Summits', matchesWithin7Days: topicWeek.length, sampleTitles: topicWeek.slice(0, 5).map((a) => a.title) } }));
   }
 }
-(async () => { await tests(); if (process.argv.includes('--live')) await live(); })().catch(() => {
-  console.error('Harness failed (details suppressed to protect live configuration)'); process.exitCode = 1;
+(async () => { await tests(); if (process.argv.includes('--live')) await live(); })().catch((error) => {
+  console.error(process.argv.includes('--live') ? 'Harness failed (details suppressed to protect live configuration)' : error.stack); process.exitCode = 1;
 });

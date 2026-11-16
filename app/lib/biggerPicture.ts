@@ -1,7 +1,7 @@
 import { getRecommenderConfig, getRecommenderHeaders } from './recommenderConfig';
 
 type Entity = { entity_id: number; name: string; description?: string | null; salience: number };
-export type StoryArticle = { article_id: number; title: string; publisher: string | null; image_url: string | null; ts_pub: string | null; x: number | null; y: number | null; url: string | null };
+export type StoryArticle = { article_id: number; title: string; publisher: string | null; image_url: string | null; ts_pub: string | null; x: number | null; y: number | null; url: string | null; meta?: { summary?: string; x_explanation?: string; y_explanation?: string } };
 type GraphArticle = Partial<StoryArticle> & { article_id: number; publisher: string | null; image_url: string | null };
 type ArticleFocus = {
   article_id: number; publisher: string | null;
@@ -120,3 +120,25 @@ export type EntityCoverage = { articles: StoryArticle[]; co_entities: Entity[]; 
 export const loadEntity = (eid: number) => cachedGet<EntityCoverage>(`entity:${eid}`, `/v1/graph/entity/${eid}?recency_days=7&limit=60`);
 export const searchTopicArticles = (name: string) => cachedGet<any>(`topic-articles:${name.toLowerCase()}`, `/v1/articles/search?q=${encodeURIComponent(name)}&limit=40`);
 export const searchTopicDescription = (name: string) => cachedGet<any>(`topic-description:${name.toLowerCase()}`, `/v1/topics/search?q=${encodeURIComponent(name)}&limit=5`);
+
+export function loadArticleDetails(id: number) {
+  return cachedGet<any>(`article-detail:${id}`, `/v1/articles/${id}`).then((value) => {
+    const article = value?.article ?? value?.data ?? value;
+    const meta = article.meta ?? {};
+    return {
+      article_id: Number(article.article_id ?? article.id ?? id),
+      title: article.title ?? "",
+      publisher: article.publisher ?? article.publisher_name ?? null,
+      image_url: article.image_url ?? null,
+      ts_pub: article.ts_pub ?? null,
+      x: article.x ?? null,
+      y: article.y ?? null,
+      url: article.url ?? null,
+      meta: {
+        summary: meta.summary ?? article.summary ?? article.lede ?? undefined,
+        x_explanation: meta.x_explanation ?? article.x_explanation ?? undefined,
+        y_explanation: meta.y_explanation ?? article.y_explanation ?? undefined,
+      },
+    } as StoryArticle;
+  });
+}
