@@ -62,7 +62,8 @@ export function articleCoordinates(value: number | null | undefined) {
   return Math.max(-100, Math.min(100, Math.abs(value) <= 1 ? value * 100 : value));
 }
 
-export function layoutStoryArticles(articles: LeanArticle[], width: number, height: number, selectedId?: number, countArticles: LeanArticle[] = articles): ArticleMapNode[] {
+export function layoutStoryArticles(articles: LeanArticle[], width: number, height: number, selectedId?: number, countArticles: LeanArticle[] = articles, mode: "map" | "ring" = "map",
+  hop: { center?: LeanArticle; root?: LeanArticle } = {}): ArticleMapNode[] {
   const sorted = [...articles].sort((a, b) => {
     const date = Date.parse(b.ts_pub ?? "") - Date.parse(a.ts_pub ?? "");
     return (Number.isFinite(date) ? date : 0) || a.article_id - b.article_id;
@@ -75,7 +76,16 @@ export function layoutStoryArticles(articles: LeanArticle[], width: number, heig
     return true;
   });
   const primaryIds = new Set(firstByOutlet.map((article) => article.article_id));
-  const visible = firstByOutlet.concat(sorted.filter((article) => !primaryIds.has(article.article_id))).slice(0, 12);
+  let visible = firstByOutlet.concat(sorted.filter((article) => !primaryIds.has(article.article_id))).slice(0, mode === "ring" ? 14 : 12);
+  if (mode === "ring") {
+    // Hop mode: whatever sits in the center is not also a chip; the root story joins the ring once you hop away from it.
+    const centerId = hop.center?.article_id ?? hop.root?.article_id;
+    visible = visible.filter((article) => article.article_id !== centerId);
+    if (hop.center && hop.root && hop.root.article_id !== hop.center.article_id && !visible.some((a) => a.article_id === hop.root!.article_id)) {
+      visible = [hop.root, ...visible];
+    }
+    visible = visible.slice(0, 12);
+  }
   const counts = new Map<string, number>();
   for (const article of countArticles) if (article.publisher) counts.set(article.publisher, (counts.get(article.publisher) ?? 0) + 1);
   const k = width / 200;
@@ -88,6 +98,46 @@ export function layoutStoryArticles(articles: LeanArticle[], width: number, heig
     height: 40,
     count: counts.get(article.publisher ?? "") ?? 1,
   }));
+  if (mode === "ring" && nodes.length) {
+    // Ring: chips spread evenly around the story, ordered by each article's lean direction
+    // (left-leaning on the left, right on the right, hard news up, opinion down).
+    const TAU = Math.PI * 2;
+    // Rank within this story (ties averaged) so the most-left outlet sits left even when all coverage leans one way.
+    const origin = hop.center ?? hop.root;
+    const pivot = origin ? { leanX: articleCoordinates(origin.x), leanY: articleCoordinates(origin.y) } as ArticleMapNode : undefined;
+    const pool = pivot ? [...nodes, pivot] : nodes;
+    const rank = (key: (n: ArticleMapNode) => number) => {
+      const sorted = [...pool].sort((a, b) => key(a) - key(b));
+      const m = new Map<ArticleMapNode, number>();
+      sorted.forEach((n) => {
+        const first = sorted.findIndex((o) => key(o) === key(n)), last = sorted.length - 1 - [...sorted].reverse().findIndex((o) => key(o) === key(n));
+        m.set(n, pool.length > 1 ? ((first + last) / 2) / (pool.length - 1) * 2 - 1 : 0);
+      });
+      return m;
+    };
+    const rx0 = rank((n) => n.leanX), ry0 = rank((n) => n.leanY);
+    // Direction is relative to whatever is in the center: further left of it goes left, harder news goes up.
+    const px = pivot ? rx0.get(pivot)! : 0, py = pivot ? ry0.get(pivot)! : 0;
+    const dir = (n: ArticleMapNode) => (Math.atan2((ry0.get(n)! - py) || 0.001, (rx0.get(n)! - px) || 0.001) + TAU) % TAU;
+    const order = [...nodes].sort((a, b) => dir(a) - dir(b) || a.article.article_id - b.article.article_id);
+    const step = TAU / order.length;
+    const wrap = (v: number) => Math.atan2(Math.sin(v), Math.cos(v));
+    let best = 0, bestCost = Infinity;
+    for (let k = 0; k < 360; k++) {
+      const off = (k / 360) * TAU;
+      const cost = order.reduce((sum, n, i) => sum + wrap(off + i * step - dir(n)) ** 2, 0);
+      if (cost < bestCost) { bestCost = cost; best = off; }
+    }
+    const maxHalf = Math.max(...order.map((n) => n.width / 2));
+    const rx = Math.max(110, width / 2 - maxHalf - 6);
+    const ry = Math.max(150, Math.min(height / 2 - 70, rx * 1.7));
+    order.forEach((n, i) => {
+      const a = best + i * step;
+      const r = i % 2 ? 0.86 : 1;
+      n.x = width / 2 + Math.cos(a) * rx * r;
+      n.y = height / 2 - Math.sin(a) * ry * r;
+    });
+  }
   const hub = { x: width / 2, y: height / 2, width: 94, height: 112 };
   for (let pass = 0; pass < 400; pass++) {
     let moved = false;
@@ -118,6 +168,21 @@ export function layoutStoryArticles(articles: LeanArticle[], width: number, heig
     const node = nodes[i];
     if (!overlaps(node, hub) && nodes.slice(0, i).every((other) => !overlaps(node, other))) continue;
     let placed = false;
+    if (mode === "ring") {
+      // Keep the chip on its own ray from the center: nudge the angle a little and push outward, never jump to a corner.
+      const ox = node.x - width / 2, oy = node.y - height / 2;
+      const clampX = (v: number) => Math.max(node.width / 2 + 4, Math.min(width - node.width / 2 - 4, v));
+      const clampY = (v: number) => Math.max(node.height / 2 + 42, Math.min(height - node.height / 2 - 38, v));
+      search: for (const scale of [1, 1.12, 1.25, 1.4, 1.6, 1.85, 0.9, 0.8]) {
+        for (const t of [0, 0.1, -0.1, 0.2, -0.2, 0.3, -0.3]) {
+          node.x = clampX(width / 2 + (ox * Math.cos(t) - oy * Math.sin(t)) * scale);
+          node.y = clampY(height / 2 + (ox * Math.sin(t) + oy * Math.cos(t)) * scale);
+          if (!overlaps(node, hub) && nodes.slice(0, i).every((other) => !overlaps(node, other))) { placed = true; break search; }
+        }
+      }
+      if (placed) continue;
+      node.x = clampX(width / 2 + ox); node.y = clampY(height / 2 + oy);
+    }
     for (let y = node.height / 2 + 42; y <= height - node.height / 2 - 38 && !placed; y += 22) {
       for (let x = node.width / 2 + 4; x <= width - node.width / 2 - 4; x += 22) {
         node.x = x; node.y = y;

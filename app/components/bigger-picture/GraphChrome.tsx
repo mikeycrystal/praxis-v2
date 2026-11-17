@@ -171,6 +171,7 @@ export function Sheet({
   action,
   onAction,
   onToggle,
+  descriptionLabel,
   storyRoot = false,
   groups,
   onPan,
@@ -185,6 +186,7 @@ export function Sheet({
   action?: { label: string; tint?: string };
   onAction?: () => void;
   onToggle?: () => void;
+  descriptionLabel?: string;
   storyRoot?: boolean;
   groups?: string;
   onPan?: any;
@@ -204,6 +206,7 @@ export function Sheet({
         </Text>
         {description ? (
           <Text numberOfLines={expanded ? 50 : 2} style={styles.description}>
+            {descriptionLabel ? <Text style={styles.descriptionLabel}>{descriptionLabel.toUpperCase()}  </Text> : null}
             {description}
           </Text>
         ) : null}
@@ -279,6 +282,7 @@ export function Sheet({
 }
 
 const styles = StyleSheet.create({
+  descriptionLabel: { fontSize: 11, fontWeight: "800", letterSpacing: 0.8, color: "#6f9a57" },
   header: {
     height: 58,
     paddingHorizontal: 16,

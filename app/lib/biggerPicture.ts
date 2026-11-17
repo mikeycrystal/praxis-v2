@@ -38,6 +38,31 @@ const isPerson = (entity: Entity) =>
 export const shortPersonName = (name: string) =>
   /^Xi\s/i.test(name) ? 'Xi' : name.trim().split(/\s+/).at(-1)!;
 
+
+// On-story relevance from headlines: the story's own recurring words (minus the people) plus the people's names.
+const STOP = new Set('the a an and or of to in on for with as at by from is are be will says said after over amid into about his her their its this that what how why who new more than not but has have had he she they we you it was were up out first next week set plans plan'.split(' '));
+const tokens = (title: string) => (title.toLowerCase().replace(/[’']s\b/g, '').match(/[a-z]+/g) ?? []).filter((t) => !STOP.has(t));
+export function storyRelevance(articles: Array<{ article_id: number; title?: string | null }>, entityNames: string[]) {
+  const names = new Set(entityNames.flatMap((name) => tokens(name)));
+  const nameHitsOf = (ts: Set<string>) => [...names].filter((n) => ts.has(n)).length;
+  // Core words: ones that recur (3+) in headlines naming at least two of the story's people,
+  // so side threads that share one name (a Putin piece on Crimea) don't qualify.
+  const df = new Map<string, number>();
+  for (const a of articles) {
+    const ts = new Set(tokens(a.title ?? ''));
+    if (nameHitsOf(ts) < 2) continue;
+    for (const t of ts) if (!names.has(t) && t.length >= 4) df.set(t, (df.get(t) ?? 0) + 1);
+  }
+  const keywords = new Set([...df].filter(([, n]) => n >= 3).map(([t]) => t));
+  const score = (title: string) => {
+    const ts = new Set(tokens(title));
+    const nameHits = nameHitsOf(ts);
+    const kwHits = [...keywords].filter((k) => ts.has(k)).length;
+    return { nameHits, kwHits, onStory: nameHits >= 2 || kwHits >= 2 || (nameHits >= 1 && kwHits >= 1), value: nameHits + kwHits };
+  };
+  return { keywords, score };
+}
+
 async function load(id: string): Promise<BiggerPicture | null> {
   const focus = await get<ArticleFocus & Partial<StoryArticle> & { topics?: Array<string | { name?: string }> }>('/v1/graph/article/' + encodeURIComponent(id));
   const entities = [...focus.entities].sort((a, b) => b.salience - a.salience).slice(0, 3);
@@ -84,6 +109,10 @@ async function load(id: string): Promise<BiggerPicture | null> {
       outlets = clusterOutlets;
     }
   }
+  // Drop articles that only share a name with the story (e.g. a Putin piece about a different event).
+  const relevance = storyRelevance(articles.map((a) => ({ article_id: a.article_id, title: a.title })), entities.map((e) => e.name));
+  const onStory = articles.filter((a) => a.article_id === focus.article_id || relevance.score(a.title ?? '').onStory);
+  if (outletsFor(onStory).length >= 3) { articles = onStory; outlets = outletsFor(onStory); }
   const normalizedArticles = articles.map((a) => ({ article_id: a.article_id, title: a.title ?? '', publisher: a.publisher, image_url: a.image_url, ts_pub: a.ts_pub ?? null, x: a.x ?? null, y: a.y ?? null, url: a.url ?? null }));
   const outletArticles: Record<string, StoryArticle[]> = {};
   for (const article of normalizedArticles) if (article.publisher) (outletArticles[article.publisher] ??= []).push(article);

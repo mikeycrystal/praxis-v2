@@ -28,9 +28,12 @@ import {
   searchTopicDescription,
   StoryArticle,
   loadArticleDetails,
+  storyRelevance,
   shortPersonName,
 } from "../../lib/biggerPicture";
-import { layoutStoryArticles, outletDisplayName } from "../../lib/biggerPictureLayout";
+import { articleCoordinates, layoutStoryArticles, outletDisplayName } from "../../lib/biggerPictureLayout";
+// Web-preview-only switch for the ring mockup (?ring=1); native always uses the lean map until decided.
+const RING_PREVIEW = typeof window !== "undefined" && typeof window.location?.search === "string" && window.location.search.includes("ring=1");
 import { trackEvent } from "../../lib/analytics";
 import { useNewsPreferences } from "../../context/NewsPreferencesContext";
 import {
@@ -143,7 +146,10 @@ export function BiggerPictureGraph({
 
   useEffect(() => {
     let current = true;
-    const ordered = [...story.articles].sort((a, b) => Date.parse(b.ts_pub ?? "") - Date.parse(a.ts_pub ?? ""));
+    // Each outlet is represented by its most on-story headline, newest breaking ties.
+    const { score } = storyRelevance(story.articles, story.entities.map((e) => e.name));
+    const ordered = [...story.articles].sort((a, b) =>
+      score(b.title).value - score(a.title).value || Date.parse(b.ts_pub ?? "") - Date.parse(a.ts_pub ?? ""));
     const first = new Set<string>();
     const firstByOutlet = ordered.filter((article) => {
       const key = article.publisher?.toLowerCase() ?? String(article.article_id);
@@ -151,16 +157,37 @@ export function BiggerPictureGraph({
       first.add(key);
       return true;
     });
-    const firstIds = new Set(firstByOutlet.map((article) => article.article_id));
-    const candidates = firstByOutlet.concat(ordered.filter((article) => !firstIds.has(article.article_id))).slice(0, 12);
+    // Ring = the 12 outlets that covered this story most (keeps big right- and left-leaning voices in),
+    // each shown by its best headline. The root article is fetched too (for the center) but takes no slot.
+    const outletKey = (a: StoryArticle) => a.publisher?.toLowerCase() ?? String(a.article_id);
+    const counts = new Map<string, number>();
+    for (const a of story.articles) counts.set(outletKey(a), (counts.get(outletKey(a)) ?? 0) + 1);
+    const root = story.articles.find((a) => String(a.article_id) === articleId);
+    const ranked = firstByOutlet.filter((a) => a !== root).sort((a, b) =>
+      (counts.get(outletKey(b)) ?? 0) - (counts.get(outletKey(a)) ?? 0) || score(b.title).value - score(a.title).value);
+    const candidates = [...ranked.slice(0, 12), ...(root ? [root] : [])];
     void Promise.all(candidates.map((article) => loadArticleDetails(article.article_id).catch(() => article)))
       .then((values) => { if (current) setArticleDetails(values); });
     return () => { current = false; };
-  }, [story]);
+  }, [story, articleId]);
 
+  const hopCenter = RING_PREVIEW && active?.kind === "story" && active.key.startsWith("article-node-") ? active.article : undefined;
+  const rootArticle = useMemo(
+    () => articleDetails.find((a) => String(a.article_id) === articleId) ?? story.articles.find((a) => String(a.article_id) === articleId),
+    [articleDetails, story.articles, articleId],
+  );
+  // One small dot per article at its exact lean spot (detail rows first; list rows when they carry x/y).
+  const storyDots = useMemo(() => {
+    const byId = new Map<number, { id: number; x: number; y: number }>();
+    for (const a of [...story.articles, ...articleDetails]) {
+      if (typeof a.x === "number" && typeof a.y === "number") byId.set(a.article_id, { id: a.article_id, x: articleCoordinates(a.x), y: articleCoordinates(a.y) });
+    }
+    return [...byId.values()];
+  }, [story.articles, articleDetails]);
   const sourceLayout = useMemo(
-    () => layoutStoryArticles(articleDetails.length ? articleDetails : story.articles, width, mapHeight, undefined, story.articles),
-    [articleDetails, story.articles, width, mapHeight],
+    () => layoutStoryArticles(articleDetails.length ? articleDetails : story.articles, width, mapHeight, undefined, story.articles, RING_PREVIEW ? "ring" : "map",
+      { center: hopCenter, root: rootArticle }),
+    [articleDetails, story.articles, width, mapHeight, hopCenter?.article_id, rootArticle],
   );
 
   const nodes = useMemo<GraphNode[]>(() => {
@@ -338,7 +365,8 @@ export function BiggerPictureGraph({
           : active?.kind === "story" && active.key.startsWith("article-node-")
             ? `${active.article?.publisher ?? "SOURCE"} · ARTICLE ON THIS STORY`
           : `STORY · ${story.articles.length} ARTICLES · ${story.outlets.length} OUTLETS`;
-  const rootDescription = active?.kind === "outlet" ? "" : undefined;
+  // Root sheet: "What happened" = the story article's own summary (as on the web version).
+  const rootDescription = active?.kind === "outlet" ? "" : (rootArticle?.meta?.summary || undefined);
 
   const reset = useCallback(
     (nextView = view) => {
@@ -477,8 +505,9 @@ export function BiggerPictureGraph({
 
   const back = useCallback(() => {
     if (active?.kind === "story" && active.key.startsWith("article-node-")) {
-      setActive(null);
-      setTrail([]);
+      const next = RING_PREVIEW ? trail.slice(0, -1) : [];
+      setActive(next.at(-1) ?? null);
+      setTrail(next);
       setExpanded(false);
       return;
     }
@@ -513,9 +542,10 @@ export function BiggerPictureGraph({
     void trackEvent("bigger_picture_add_topic", { topic: active.label });
   }, [active, applyQueryPreferences]);
   const selectSourceArticle = useCallback((placed: (typeof sourceLayout)[number]) => {
-    const node: GraphNode = { key: `article-node-${placed.article.article_id}`, kind: "story", label: placed.article.publisher ?? "Source", article: placed.article, x: placed.x, y: placed.y };
+    const node: GraphNode = { key: `article-node-${placed.article.article_id}`, kind: "story", label: outletDisplayName(placed.article.publisher ?? "Source"), article: placed.article, x: placed.x, y: placed.y };
     setActive(node);
-    setTrail([node]);
+    // Ring preview: endless hopping, each tap adds a step to the trail.
+    setTrail((current) => RING_PREVIEW ? [...current, node].slice(-6) : [node]);
     setExpanded(false);
     void loadArticleDetails(placed.article.article_id).then((article) => {
       setActive((current) => current?.article?.article_id === article.article_id ? { ...current, article } : current);
@@ -550,9 +580,14 @@ export function BiggerPictureGraph({
           nodes={sourceLayout}
           width={width}
           height={mapHeight}
-          selectedId={active?.kind === "story" && active.key.startsWith("article-node-") ? active.article?.article_id : undefined}
+          selectedId={!RING_PREVIEW && active?.kind === "story" && active.key.startsWith("article-node-") ? active.article?.article_id : undefined}
           ownId={articleId}
-          ownImage={rootHub.image}
+          ownImage={hopCenter ? hopCenter.image_url ?? rootHub.image : rootHub.image}
+          centerKey={hopCenter ? String(hopCenter.article_id) : "root"}
+          centerLabel={hopCenter ? outletDisplayName(hopCenter.publisher ?? "Source") : "This story"}
+          centerLogoPublisher={hopCenter?.publisher ?? undefined}
+          dots={storyDots}
+          covered={story.outlets}
           onSelect={selectSourceArticle}
           mapScale={mapScale}
           mapX={mapX}
@@ -721,6 +756,7 @@ export function BiggerPictureGraph({
                     ? undefined
                   : rootDescription
             }
+            descriptionLabel={!active ? "What happened" : undefined}
             expanded={expanded}
             articles={articles}
             onRead={openArticle}
