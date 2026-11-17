@@ -45,7 +45,8 @@ const canonical = (publisher: string) => OUTLET_SPOTS.find((spot) =>
   spot.aliases.some((alias) => alias.toLowerCase() === publisher.toLowerCase().trim()),
 );
 
-export function outletDisplayName(publisher: string) {
+export function outletDisplayName(publisher: string | null | undefined) {
+  publisher = typeof publisher === "string" && publisher.trim() ? publisher : "Source";
   return canonical(publisher)?.name ?? publisher.replace(/^the\s+/i, "");
 }
 
@@ -56,6 +57,96 @@ export function shortPersonName(name: string) {
 
 export type LeanArticle = StoryArticle & { meta?: { summary?: string; x_explanation?: string; y_explanation?: string } };
 export type ArticleMapNode = { article: LeanArticle; x: number; y: number; width: number; height: number; leanX: number; leanY: number; count: number };
+
+export type TopicOutletNode = {
+  publisher: string;
+  articles: LeanArticle[];
+  newest: LeanArticle;
+  x: number;
+  y: number;
+  leanX: number;
+  leanY: number;
+  count: number;
+};
+
+/** Group topic results by outlet and place up to eight photo nodes without label collisions. */
+export function layoutTopicOutlets(articles: LeanArticle[], width: number, height: number): TopicOutletNode[] {
+  const sorted = [...articles].sort((a, b) => {
+    const delta = Date.parse(b.ts_pub ?? "") - Date.parse(a.ts_pub ?? "");
+    return (Number.isFinite(delta) ? delta : 0) || a.article_id - b.article_id;
+  });
+  const groups = new Map<string, LeanArticle[]>();
+  for (const article of sorted) {
+    const publisher = article.publisher?.trim() || "Other sources";
+    const group = groups.get(publisher) ?? [];
+    group.push(article);
+    groups.set(publisher, group);
+  }
+  const all = [...groups.entries()].map(([publisher, values]) => ({
+    publisher,
+    articles: values,
+    newest: values[0],
+    leanX: articleCoordinates(values.reduce((sum, a) => sum + (a.x ?? 0), 0) / values.length),
+    leanY: articleCoordinates(values.reduce((sum, a) => sum + (a.y ?? 0), 0) / values.length),
+    count: values.length,
+  })).sort((a, b) => b.count - a.count || a.publisher.localeCompare(b.publisher));
+  if (!all.length) return [];
+  const selected = new Map(all.slice(0, 8).map((node) => [node.publisher, node]));
+  const left = [...all].sort((a, b) => a.leanX - b.leanX)[0];
+  const right = [...all].sort((a, b) => b.leanX - a.leanX)[0];
+  for (const extreme of [left, right]) {
+    if (!selected.has(extreme.publisher)) {
+      const replace = [...selected.values()].sort((a, b) => a.count - b.count)[0];
+      selected.delete(replace.publisher);
+      selected.set(extreme.publisher, extreme);
+    }
+  }
+  const nodes = [...selected.values()].sort((a, b) => b.count - a.count || a.publisher.localeCompare(b.publisher)).map((node) => ({
+    ...node,
+    x: width / 2 + (node.leanX / 100) * width * 0.42,
+    y: height / 2 - (node.leanY / 100) * height * 0.38,
+  }));
+  const bounds = { w: 90, h: 82 };
+  const center = { x: width / 2, y: height * 0.43, w: 180, h: 48 };
+  const collides = (a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }) =>
+    Math.abs(a.x - b.x) < (a.w + b.w) / 2 + 8 && Math.abs(a.y - b.y) < (a.h + b.h) / 2 + 8;
+  const placed: TopicOutletNode[] = [];
+  const maxX = Math.max(48, width - 48);
+  const maxY = Math.max(52, height - 54);
+  for (const node of nodes) {
+    const origin = { x: node.x, y: node.y };
+    let found: { x: number; y: number } | undefined;
+    search: for (let radius = 0; radius <= Math.max(width, height); radius += 12) {
+      const points = radius === 0 ? 1 : Math.max(12, Math.ceil(radius * 0.42));
+      for (let i = 0; i < points; i++) {
+        const angle = (i / points) * Math.PI * 2;
+        const candidate = {
+          x: Math.max(48, Math.min(maxX, origin.x + Math.cos(angle) * radius)),
+          y: Math.max(52, Math.min(maxY, origin.y + Math.sin(angle) * radius)),
+        };
+        const rect = { ...candidate, ...bounds };
+        if (collides(rect, center)) continue;
+        if (placed.some((other) => collides(rect, { x: other.x, y: other.y, ...bounds }))) continue;
+        found = candidate;
+        break search;
+      }
+    }
+    if (!found) {
+      const candidates: Array<{ x: number; y: number; distance: number }> = [];
+      for (let y = 54; y <= maxY; y += 12) for (let x = 48; x <= maxX; x += 12) candidates.push({ x, y, distance: Math.hypot(x - origin.x, y - origin.y) });
+      candidates.sort((a, b) => a.distance - b.distance);
+      found = candidates.find((candidate) => {
+        const rect = { x: candidate.x, y: candidate.y, ...bounds };
+        return !collides(rect, center) && placed.every((other) => !collides(rect, { x: other.x, y: other.y, ...bounds }));
+      });
+    }
+    if (!found) continue;
+    node.x = found.x;
+    node.y = found.y;
+    placed.push(node);
+  }
+  return placed;
+}
 
 export function articleCoordinates(value: number | null | undefined) {
   if (typeof value !== "number" || !Number.isFinite(value)) return 0;

@@ -49,6 +49,7 @@ export type AnalyticsEventName =
   | 'preferences_apply'
   | 'feed_load'
   | 'bigger_picture_open'
+  | 'bigger_picture_step'
   | 'bigger_picture_tap'
   | 'bigger_picture_toggle'
   | 'bigger_picture_read'

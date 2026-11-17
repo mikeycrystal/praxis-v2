@@ -30,7 +30,7 @@ async function get<T>(path: string): Promise<T> {
 }
 
 // The API has no entity type. Be conservative and omit ambiguous names.
-const isPerson = (entity: Entity) =>
+export const isPerson = (entity: Entity) =>
   /\b(president|politician|senator|minister|governor|businessman|businesswoman|journalist|entrepreneur|billionaire|secretary of|representative|lawyer|actor|actress|ceo)\b/i.test(entity.description ?? '') &&
   !/\b(country|organization|organisation|agency|company|political party|department|newspaper|network)\b/i.test(entity.description ?? '') &&
   entity.name.trim().split(/\s+/).length >= 2;

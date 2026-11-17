@@ -105,7 +105,22 @@ async function tests() {
         `article chips ${a.article.article_id}/${b.article.article_id} overlap`);
     }
   }
-  console.log('PASS: story API rules, cache/failure behavior, lean coordinate conversion, deterministic placement, chip separation, and hub obstacle');
+  const topicFixture = Array.from({ length: 40 }, (_, i) => ({ article_id: i + 100, publisher: `Topic Outlet ${i % 10}`,
+    title: `Topic story ${i + 1}`, ts_pub: new Date(1700000000000 + i * 60000).toISOString(), x: (i % 10 - 5) / 5, y: (i % 7 - 3) / 4 }));
+  const topicNodes = layoutExports.layoutTopicOutlets(topicFixture, 390, 448);
+  const topicNodesAgain = layoutExports.layoutTopicOutlets(topicFixture, 390, 448);
+  assert(topicNodes.length <= 8, 'topic map must cap photo bubbles at eight outlets');
+  assert.equal(JSON.stringify(topicNodes), JSON.stringify(topicNodesAgain), 'topic outlet layout must be deterministic');
+  for (let i = 0; i < topicNodes.length; i++) for (let j = i + 1; j < topicNodes.length; j++) {
+    const a = topicNodes[i], b = topicNodes[j];
+    assert(!((90 + 90) / 2 + 8 > Math.abs(a.x - b.x) && (82 + 82) / 2 + 8 > Math.abs(a.y - b.y)),
+      `topic outlet bubbles ${a.publisher}/${b.publisher} overlap`);
+  }
+  for (const node of topicNodes) {
+    assert(!((180 + 90) / 2 + 8 > Math.abs(node.x - 195) && (48 + 82) / 2 + 8 > Math.abs(node.y - 448 * 0.43)),
+      `topic outlet bubble ${node.publisher} overlaps center topic`);
+  }
+  console.log('PASS: story and topic data rules, cache/failure behavior, lean coordinates, deterministic placement, bubble separation, and center obstacle');
 }
 async function live() {
   const env = fs.readFileSync('.env.local', 'utf8');
