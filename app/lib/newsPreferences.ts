@@ -43,6 +43,9 @@ export interface RecommendationRequestState {
   // rather than the AI recommendation stream. This keeps the interaction
   // predictable and prevents a request from being made for each keystroke.
   searchStrategy?: 'deterministic';
+  // Typed Graph chips, kept apart so each one is searched on its own and
+  // mixed with the selected topics (see searchGraphRequest).
+  terms?: string[];
 }
 
 export interface DigestPreset {
@@ -289,6 +292,7 @@ export const readRecommendationRequest =
       radius?: unknown;
       exclude_article_ids?: unknown;
       searchStrategy?: unknown;
+      terms?: unknown;
     }>(RECOMMENDATION_REQUEST_STORAGE_KEY);
 
     if (
@@ -320,6 +324,13 @@ export const readRecommendationRequest =
         parsed.searchStrategy === 'deterministic'
           ? 'deterministic'
           : undefined,
+      ...(Array.isArray(parsed.terms)
+        ? {
+            terms: parsed.terms.filter(
+              (value): value is string => typeof value === 'string',
+            ),
+          }
+        : {}),
     };
   };
 
@@ -471,6 +482,7 @@ export const buildFeedPreferenceSignature = ({
           position: recommendationRequest.position,
           radius: recommendationRequest.radius,
           searchStrategy: recommendationRequest.searchStrategy ?? null,
+          terms: recommendationRequest.terms ? [...recommendationRequest.terms] : null,
         }
       : null,
     topNewsGraphFilter,

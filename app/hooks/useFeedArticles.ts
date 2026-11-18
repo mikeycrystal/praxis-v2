@@ -949,16 +949,37 @@ export const searchGraphTopics = async (
     .map(({ article }) => article);
 };
 
-// A deterministic Graph request carries either typed terms (prompt) or only
-// selected topics (empty prompt).
+// Every Graph chip (typed term or selected topic) is its own search; with
+// two or more chips the results are mixed by searchGraphTopics, so "Ukraine"
+// + "Gaza" brings both instead of only articles naming both. One chip keeps
+// the single search (a multi-word chip still has to match all its words).
+export const searchGraphChips = (request: RecommendationRequestState): string[] => {
+  const chips: string[] = [];
+  const seen = new Set<string>();
+  // Requests saved before terms existed carry the typed words in prompt.
+  const terms = request.terms ?? (request.prompt.trim() ? [request.prompt] : []);
+  [...terms, ...(request.topics ?? [])].forEach((chip) => {
+    const trimmed = chip.trim();
+    const key = normalizeSearchTerm(trimmed);
+    if (trimmed && key && !seen.has(key)) {
+      seen.add(key);
+      chips.push(trimmed);
+    }
+  });
+  return chips;
+};
+
 export const searchGraphRequest = (
   request: RecommendationRequestState,
   graphFilter: TopNewsGraphFilterState | null,
   limit = 20,
-): Promise<Article[]> =>
-  request.prompt.trim().length > 0
+): Promise<Article[]> => {
+  const chips = searchGraphChips(request);
+  if (chips.length > 1) return searchGraphTopics(chips, graphFilter, limit);
+  return request.prompt.trim().length > 0
     ? searchGraphArticles(request.prompt, graphFilter, limit)
-    : searchGraphTopics(request.topics ?? [], graphFilter, limit);
+    : searchGraphTopics(chips, graphFilter, limit);
+};
 
 export const fetchLiveArticleById = async (articleId: number): Promise<Article | null> => {
   const { apiBaseUrl, isEnabled } = getRecommenderConfig();

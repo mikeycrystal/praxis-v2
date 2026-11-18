@@ -1286,6 +1286,7 @@ export default function GraphScreen() {
       },
       radius: radiusPercent / 100,
       searchStrategy: 'deterministic',
+      terms: [...nextPromptTerms],
     };
 
     try {
