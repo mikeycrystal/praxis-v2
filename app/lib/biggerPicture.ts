@@ -1,7 +1,7 @@
 import { getRecommenderConfig, getRecommenderHeaders } from './recommenderConfig';
 
 type Entity = { entity_id: number; name: string; description?: string | null; salience: number };
-export type StoryArticle = { article_id: number; title: string; publisher: string | null; image_url: string | null; ts_pub: string | null; x: number | null; y: number | null; url: string | null; meta?: { summary?: string; x_explanation?: string; y_explanation?: string } };
+export type StoryArticle = { article_id: number; title: string; publisher: string | null; image_url: string | null; ts_pub: string | null; x: number | null; y: number | null; url: string | null; score?: number | null; meta?: { summary?: string; x_explanation?: string; y_explanation?: string } };
 type GraphArticle = Partial<StoryArticle> & { article_id: number; publisher: string | null; image_url: string | null };
 type ArticleFocus = {
   article_id: number; publisher: string | null;

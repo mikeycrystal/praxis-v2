@@ -61,7 +61,8 @@ export type ArticleMapNode = { article: LeanArticle; x: number; y: number; width
 export type TopicOutletNode = {
   publisher: string;
   articles: LeanArticle[];
-  newest: LeanArticle;
+  /** The outlet's single best match for the topic: highest search score, newest on ties. */
+  pick: LeanArticle;
   x: number;
   y: number;
   leanX: number;
@@ -82,32 +83,42 @@ export function layoutTopicOutlets(articles: LeanArticle[], width: number, heigh
     group.push(article);
     groups.set(publisher, group);
   }
-  const all = [...groups.entries()].map(([publisher, values]) => ({
-    publisher,
-    articles: values,
-    newest: values[0],
-    leanX: articleCoordinates(values.reduce((sum, a) => sum + (a.x ?? 0), 0) / values.length),
-    leanY: articleCoordinates(values.reduce((sum, a) => sum + (a.y ?? 0), 0) / values.length),
-    count: values.length,
-  })).sort((a, b) => b.count - a.count || a.publisher.localeCompare(b.publisher));
+  const scoreOf = (a: LeanArticle) => (typeof a.score === "number" && Number.isFinite(a.score) ? a.score : -Infinity);
+  // One article per outlet (Ayuka 11/22): the most relevant one, placed at its own lean, no stacks.
+  const all = [...groups.entries()].map(([publisher, values]) => {
+    const pick = values.reduce((best, a) => (scoreOf(a) > scoreOf(best) ? a : best), values[0]);
+    const placed = pick.x != null && pick.y != null;
+    return {
+      publisher,
+      articles: values,
+      pick,
+      leanX: articleCoordinates(placed ? pick.x : values.reduce((sum, a) => sum + (a.x ?? 0), 0) / values.length),
+      leanY: articleCoordinates(placed ? pick.y : values.reduce((sum, a) => sum + (a.y ?? 0), 0) / values.length),
+      count: values.length,
+    };
+  });
+  // Which outlets appear is unchanged (most coverage first); only the article shown per outlet changed.
+  const rankNodes = (a: (typeof all)[number], b: (typeof all)[number]) =>
+    b.count - a.count || scoreOf(b.pick) - scoreOf(a.pick) || a.publisher.localeCompare(b.publisher);
+  all.sort(rankNodes);
   if (!all.length) return [];
   const selected = new Map(all.slice(0, 8).map((node) => [node.publisher, node]));
   const left = [...all].sort((a, b) => a.leanX - b.leanX)[0];
   const right = [...all].sort((a, b) => b.leanX - a.leanX)[0];
   for (const extreme of [left, right]) {
     if (!selected.has(extreme.publisher)) {
-      const replace = [...selected.values()].sort((a, b) => a.count - b.count)[0];
+      const replace = [...selected.values()].sort((a, b) => rankNodes(b, a))[0];
       selected.delete(replace.publisher);
       selected.set(extreme.publisher, extreme);
     }
   }
-  const nodes = [...selected.values()].sort((a, b) => b.count - a.count || a.publisher.localeCompare(b.publisher)).map((node) => ({
+  const nodes = [...selected.values()].sort(rankNodes).map((node) => ({
     ...node,
     x: width / 2 + (node.leanX / 100) * width * 0.42,
     y: height / 2 - (node.leanY / 100) * height * 0.38,
   }));
   const bounds = { w: 90, h: 82 };
-  const center = { x: width / 2, y: height * 0.43, w: 180, h: 48 };
+  const center = { x: width / 2, y: height * 0.43, w: 204, h: 62 };
   const collides = (a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }) =>
     Math.abs(a.x - b.x) < (a.w + b.w) / 2 + 8 && Math.abs(a.y - b.y) < (a.h + b.h) / 2 + 8;
   const placed: TopicOutletNode[] = [];
