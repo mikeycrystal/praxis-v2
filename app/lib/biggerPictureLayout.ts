@@ -115,13 +115,18 @@ export function layoutTopicOutlets(articles: LeanArticle[], width: number, heigh
       selected.set(extreme.publisher, extreme);
     }
   }
-  const nodes = [...selected.values()].sort(rankNodes).map((node) => ({
+  // Selected outlets first (most partisan placed first); if one has no room on its own side, the next outlet that fits takes its slot.
+  const toNode = (node: (typeof all)[number]) => ({
     ...node,
     x: width / 2 + (node.leanX / 100) * width * 0.42,
     y: height / 2 - (node.leanY / 100) * height * 0.38,
     homeX: width / 2 + (node.leanX / 100) * width * 0.42,
     homeY: height / 2 - (node.leanY / 100) * height * 0.38,
-  }));
+  });
+  const nodes = [
+    ...[...selected.values()].sort((a, b) => Math.abs(b.leanX) - Math.abs(a.leanX) || rankNodes(a, b)),
+    ...all.filter((node) => !selected.has(node.publisher)),
+  ].map(toNode);
   const bounds = { w: 90, h: 82 };
   // Hub = 68px icon circle with the name under it (circle centered at 0.43h - 14).
   // Two obstacles instead of one big box: the hub circle, and its name label just under it, so bubbles can sit beside the circle.
@@ -131,13 +136,27 @@ export function layoutTopicOutlets(articles: LeanArticle[], width: number, heigh
   // LEFT / RIGHT labels sit at the two ends of the middle line; keep tiles off them.
   const leftTag = { x: 34, y: height / 2, w: 60, h: 22 };
   const rightTag = { x: width - 34, y: height / 2, w: 64, h: 22 };
-  const hitsHub = (rect: { x: number; y: number; w: number; h: number }) => collides(rect, hubCircle) || collides(rect, hubLabel) || collides(rect, leftTag) || collides(rect, rightTag);
+  // HARD NEWS / OPINION labels at the top and bottom of the middle line.
+  const topTag = { x: width / 2, y: 14, w: 84, h: 16 };
+  const bottomTag = { x: width / 2, y: height - 12, w: 72, h: 16 };
+  const hitsHub = (rect: { x: number; y: number; w: number; h: number }) => collides(rect, hubCircle) || collides(rect, hubLabel) || collides(rect, leftTag) || collides(rect, rightTag) || collides(rect, topTag) || collides(rect, bottomTag);
   const collides = (a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }) =>
     Math.abs(a.x - b.x) < (a.w + b.w) / 2 + 8 && Math.abs(a.y - b.y) < (a.h + b.h) / 2 + 8;
   const placed: TopicOutletNode[] = [];
   const maxX = Math.max(48, width - 48);
   const maxY = Math.max(52, height - 54);
+  // A tile may be nudged to avoid overlap, but never across the middle line (Ayuka 11/23: Breitbart showed up on the left).
+  // Left/right-leaning outlets stay on their side; near-center outlets stay in the middle band.
+  const cx = width / 2;
+  const cy = height / 2;
+  const sideOK = (node: { leanX: number; leanY: number }, x: number, y: number) =>
+    (node.leanX > 15 ? x >= cx + 12 : node.leanX < -15 ? x <= cx - 12
+      : Math.abs(x - cx) <= width * 0.24 && (node.leanX < -5 ? x <= cx + 20 : node.leanX > 5 ? x >= cx - 20 : true))
+    // Same for hard news (top) vs opinion (bottom).
+    && (node.leanY > 25 ? y <= cy - 8 : node.leanY < -25 ? y >= cy + 8 : true);
+  // Most partisan first, so the outlets that must sit at the edges get their spots before center ones fill them.
   for (const node of nodes) {
+    if (placed.length >= 8) break;
     const origin = { x: node.x, y: node.y };
     let found: { x: number; y: number } | undefined;
     search: for (let radius = 0; radius <= Math.max(width, height); radius += 12) {
@@ -149,6 +168,7 @@ export function layoutTopicOutlets(articles: LeanArticle[], width: number, heigh
           y: Math.max(52, Math.min(maxY, origin.y + Math.sin(angle) * radius)),
         };
         const rect = { ...candidate, ...bounds };
+        if (!sideOK(node, candidate.x, candidate.y)) continue;
         if (hitsHub(rect)) continue;
         if (placed.some((other) => collides(rect, { x: other.x, y: other.y, ...bounds }))) continue;
         found = candidate;
@@ -159,10 +179,19 @@ export function layoutTopicOutlets(articles: LeanArticle[], width: number, heigh
       const candidates: Array<{ x: number; y: number; distance: number }> = [];
       for (let y = 54; y <= maxY; y += 12) for (let x = 48; x <= maxX; x += 12) candidates.push({ x, y, distance: Math.hypot(x - origin.x, y - origin.y) });
       candidates.sort((a, b) => a.distance - b.distance);
-      found = candidates.find((candidate) => {
+      const sided = candidates.filter((candidate) => sideOK(node, candidate.x, candidate.y));
+      found = sided.find((candidate) => {
         const rect = { x: candidate.x, y: candidate.y, ...bounds };
         return !hitsHub(rect) && placed.every((other) => !collides(rect, { x: other.x, y: other.y, ...bounds }));
       });
+      // Side full: allow a small overlap rather than put the tile on the wrong side.
+      if (!found) {
+        const tight = { w: 66, h: 62 };
+        found = sided.find((candidate) => {
+          const rect = { x: candidate.x, y: candidate.y, ...tight };
+          return !hitsHub(rect) && placed.every((other) => !collides(rect, { x: other.x, y: other.y, ...tight }));
+        });
+      }
     }
     if (!found) continue;
     node.x = found.x;
