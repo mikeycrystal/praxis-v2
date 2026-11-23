@@ -1,9 +1,9 @@
 import React, { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Dimensions, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { Dimensions, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { Image } from "expo-image";
 import Svg, { Circle, Defs, Line, LinearGradient, Rect, Stop } from "react-native-svg";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
-import Animated, { Easing, FadeIn, FadeOut, runOnJS, useAnimatedStyle, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
+import Animated, { type EntryExitAnimationFunction, Easing, FadeIn, FadeOut, runOnJS, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withRepeat, withSpring, withTiming } from "react-native-reanimated";
 import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useNewsPreferences } from "../../context/NewsPreferencesContext";
@@ -37,6 +37,41 @@ const asArticle = (item: any): StoryArticle => ({
   score: typeof item.score === "number" ? item.score : null,
 });
 
+
+// Motion language (N6): bubbles burst out of the center with a little bounce, fold back on exit, squish on press.
+const BURST = { damping: 14, stiffness: 170, mass: 0.9 };
+function burstFrom(dx: number, dy: number, index: number, reduced: boolean): EntryExitAnimationFunction | FadeIn {
+  if (reduced) return FadeIn.duration(110);
+  return (() => {
+    "worklet";
+    const delay = 60 + index * 35;
+    return {
+      initialValues: { opacity: 0, transform: [{ translateX: dx }, { translateY: dy }, { scale: 0.3 }] },
+      animations: {
+        opacity: withDelay(delay, withTiming(1, { duration: 140 })),
+        transform: [{ translateX: withDelay(delay, withSpring(0, BURST)) }, { translateY: withDelay(delay, withSpring(0, BURST)) }, { scale: withDelay(delay, withSpring(1, BURST)) }],
+      },
+    };
+  }) as unknown as EntryExitAnimationFunction;
+}
+const foldOut = () => {
+  "worklet";
+  return { initialValues: { opacity: 1, transform: [{ scale: 1 }] }, animations: { opacity: withTiming(0, { duration: 160 }), transform: [{ scale: withTiming(0.9, { duration: 160 }) }] } };
+};
+const riseIn = () => {
+  "worklet";
+  return { initialValues: { opacity: 0, transform: [{ translateY: 8 }] }, animations: { opacity: withTiming(1, { duration: 180 }), transform: [{ translateY: withTiming(0, { duration: 220, easing: Easing.out(Easing.cubic) }) }] } };
+};
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+function Squish({ onPress, style, children }: { onPress: () => void; style?: any; children: React.ReactNode }) {
+  const scale = useSharedValue(1);
+  const animated = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
+  return <AnimatedPressable onPress={onPress} hitSlop={6}
+    onPressIn={() => { scale.value = withSpring(0.92, { damping: 15, stiffness: 320 }); }}
+    onPressOut={() => { scale.value = withSpring(1, { damping: 10, stiffness: 260 }); }}
+    style={[style, animated]}>{children}</AnimatedPressable>;
+}
+
 function LeanGround({ width, height }: { width: number; height: number }) {
   const dots = useMemo(() => {
     const result = [];
@@ -63,13 +98,13 @@ function AxisLabels({ width, height }: { width: number; height: number }) {
 }
 
 function PhotoBubble({ article, size = 54, border, onPress, count, label }: { article: StoryArticle; size?: number; border: string; onPress: () => void; count?: number; label?: string }) {
-  return <TouchableOpacity onPress={onPress} activeOpacity={0.82} style={{ alignItems: "center", width: 90 }}>
+  return <Squish onPress={onPress} style={{ alignItems: "center", width: 90 }}>
     <View style={{ width: size, height: size, borderRadius: size / 2, borderWidth: 3, borderColor: border, backgroundColor: "#fff", alignItems: "center", justifyContent: "center" }}>
-      {article.image_url ? <Image source={{ uri: article.image_url }} cachePolicy="memory-disk" contentFit="cover" style={{ width: size - 6, height: size - 6, borderRadius: (size - 6) / 2, backgroundColor: "#EAE3D8" }} /> : getSourceLogo(article.publisher ?? "") ? <Image source={getSourceLogo(article.publisher ?? "")!} contentFit="contain" style={{ width: size - 18, height: size - 18 }} /> : <Text style={{ color: C.muted, fontWeight: "900" }}>{outletDisplayName(article.publisher ?? "?").slice(0, 3).toUpperCase()}</Text>}
+      {article.image_url ? <Image source={{ uri: article.image_url }} transition={200} cachePolicy="memory-disk" contentFit="cover" style={{ width: size - 6, height: size - 6, borderRadius: (size - 6) / 2, backgroundColor: "#EAE3D8" }} /> : getSourceLogo(article.publisher ?? "") ? <Image source={getSourceLogo(article.publisher ?? "")!} contentFit="contain" style={{ width: size - 18, height: size - 18 }} /> : <Text style={{ color: C.muted, fontWeight: "900" }}>{outletDisplayName(article.publisher ?? "?").slice(0, 3).toUpperCase()}</Text>}
       {!!count && count > 1 && <Text style={[styles.countBadge, { backgroundColor: border }]}>×{count}</Text>}
     </View>
     <Text numberOfLines={1} style={styles.bubbleLabel}>{label ?? outletDisplayName(article.publisher ?? "Source")}</Text>
-  </TouchableOpacity>;
+  </Squish>;
 }
 
 function CenterArticle({ article, label, onPress }: { article: StoryArticle; label?: string; onPress?: () => void }) {
@@ -145,8 +180,11 @@ export function BiggerPictureGraph({ story, articleId, onClose }: { story: Bigge
   const [added, setAdded] = useState(false);
   const [notice, setNotice] = useState("");
   const [flightVisual, setFlightVisual] = useState<{ kind: "article" | "topic" | "person"; label: string; image?: string | null } | null>(null);
+  const reducedMotion = useReducedMotion();
+  const loadingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [details, setDetails] = useState<Record<number, StoryArticle>>({});
   const current = stack.at(-1);
+  const trailRef = useRef<ScrollView>(null);
   const sheetHeight = useSharedValue(340);
   const panStart = useSharedValue(340);
   const mapScale = useSharedValue(1);
@@ -155,17 +193,33 @@ export function BiggerPictureGraph({ story, articleId, onClose }: { story: Bigge
   const flightX = useSharedValue(0);
   const flightY = useSharedValue(0);
   const flightScale = useSharedValue(1);
+  const flightPulse = useSharedValue(0);
   const sheetStyle = useAnimatedStyle(() => ({ height: sheetHeight.value }));
-  const flightStyle = useAnimatedStyle(() => ({ left: flightX.value, top: flightY.value, transform: [{ scale: flightScale.value }] }));
+  const flightStyle = useAnimatedStyle(() => ({ left: flightX.value, top: flightY.value, transform: [{ scale: flightScale.value }], opacity: 1 - flightPulse.value * 0.18 }));
+  const beginLoading = useCallback(() => {
+    if (loadingTimer.current) clearTimeout(loadingTimer.current);
+    loadingTimer.current = setTimeout(() => {
+      setLoading(true);
+      if (!reducedMotion) flightPulse.value = withRepeat(withTiming(1, { duration: 650 }), -1, true);
+    }, 120);
+  }, [reducedMotion, flightPulse]);
+  const endLoading = useCallback(() => {
+    if (loadingTimer.current) clearTimeout(loadingTimer.current);
+    loadingTimer.current = null;
+    flightPulse.value = withTiming(0, { duration: 100 });
+    setLoading(false);
+  }, [flightPulse]);
   const startFlight = useCallback((kind: "article" | "topic" | "person", label: string, image: string | null | undefined, x: number, y: number) => {
     setFlightVisual({ kind, label, image });
     flightX.value = x - 30;
     flightY.value = y - 30;
     flightScale.value = 1;
-    flightScale.value = withTiming(1.25, { duration: 450, easing: Easing.inOut(Easing.cubic) });
-    flightX.value = withTiming(width / 2 - 34, { duration: 450, easing: Easing.inOut(Easing.cubic) });
-    flightY.value = withTiming(mapHeight * 0.43 - 34, { duration: 450, easing: Easing.inOut(Easing.cubic) });
-  }, [flightX, flightY, flightScale, width, mapHeight]);
+    const duration = reducedMotion ? 120 : 380;
+    const spring = reducedMotion ? undefined : { damping: 13, stiffness: 165, mass: 0.8 };
+    flightScale.value = reducedMotion ? withTiming(1.08, { duration }) : withSpring(1.25, spring);
+    flightX.value = reducedMotion ? withTiming(width / 2 - 34, { duration }) : withSpring(width / 2 - 34, spring);
+    flightY.value = reducedMotion ? withTiming(mapHeight * 0.43 - 34, { duration }) : withSpring(mapHeight * 0.43 - 34, spring);
+  }, [flightX, flightY, flightScale, width, mapHeight, reducedMotion]);
   const collapsed = useCallback(() => { sheetHeight.value = withSpring(340, { damping: 24, stiffness: 210 }); setExpanded(false); }, [sheetHeight]);
   const toggleSheet = useCallback(() => {
     const next = expanded ? 340 : height * 0.72;
@@ -209,7 +263,7 @@ export function BiggerPictureGraph({ story, articleId, onClose }: { story: Bigge
     } });
   }, []);
   const enterTopic = useCallback(async (name: string) => {
-    setLoading(true); setNotice("");
+    beginLoading(); setNotice("");
     try {
       const [result, descriptionResult] = await Promise.all([searchTopicArticles(name), searchTopicDescription(name)]);
       const raw = isTopicResult(result);
@@ -225,20 +279,20 @@ export function BiggerPictureGraph({ story, articleId, onClose }: { story: Bigge
       push({ kind: "topic", label: name, articles, description });
       void trackEvent("bigger_picture_step", { kind: "topic", depth: stackRef.current.length });
     } catch { setNotice("Couldn’t load this topic"); }
-    finally { setLoading(false); setFlightVisual(null); }
-  }, [push]);
+    finally { endLoading(); setFlightVisual(null); }
+  }, [push, beginLoading, endLoading]);
   const enterPerson = useCallback(async (entityId: number, name: string) => {
-    setLoading(true); setNotice("");
+    beginLoading(); setNotice("");
     try {
       const payload: EntityCoverage = await loadEntity(entityId);
       const articles = (payload.articles ?? []).map(asArticle);
       push({ kind: "person", label: name, articles, description: payload.description ?? "", entityId });
       void trackEvent("bigger_picture_step", { kind: "person", depth: stackRef.current.length });
     } catch { setNotice("Couldn’t load this person"); }
-    finally { setLoading(false); setFlightVisual(null); }
-  }, [push]);
+    finally { endLoading(); setFlightVisual(null); }
+  }, [push, beginLoading, endLoading]);
   const enterArticle = useCallback(async (article: StoryArticle, group?: TopicOutletNode) => {
-    setLoading(true); setNotice("");
+    beginLoading(); setNotice("");
     try {
       const [detail, graph] = await Promise.all([loadArticleDetails(article.article_id).catch(() => article), loadStory(String(article.article_id))]);
       const normalized = { ...article, ...detail };
@@ -253,8 +307,8 @@ export function BiggerPictureGraph({ story, articleId, onClose }: { story: Bigge
         reachedFrom: sibling ?? (group && group.count > 1 ? { outlet: group.publisher, count: group.count, articles: group.articles } : undefined) });
       void trackEvent("bigger_picture_step", { kind: "article", depth: stackRef.current.length });
     } catch { setNotice("Couldn’t load this article"); }
-    finally { setLoading(false); setFlightVisual(null); }
-  }, [push, story]);
+    finally { endLoading(); setFlightVisual(null); }
+  }, [push, story, beginLoading, endLoading]);
   const enterSameStory = useCallback(() => {
     const article = current?.kind === "article" ? current.article : rootArticle;
     const graph = current?.kind === "article" ? current.graph : story;
@@ -284,6 +338,23 @@ export function BiggerPictureGraph({ story, articleId, onClose }: { story: Bigge
   const article = articleLevel?.article ?? rootArticle;
   const articleGraph = articleLevel?.graph ?? story;
   const people = useMemo(() => articleGraph.entities.filter(isPerson).slice(0, 3), [articleGraph]);
+  useEffect(() => {
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      const tasks: Array<() => Promise<unknown>> = [];
+      if (!topicLevel && !sameLevel) {
+        // Warm the topic photos too, so bubbles land with their pictures (images come from publisher CDNs, not our backend).
+        for (const label of distinctTopics(articleGraph.topics, 3)) tasks.push(() => searchTopicArticles(label).then((result: any) => { const urls = isTopicResult(result).map((item: any) => item?.image_url).filter((url: unknown): url is string => typeof url === "string" && url.length > 0).slice(0, 24); if (urls.length) void Image.prefetch(urls); }), () => searchTopicDescription(label));
+        for (const person of people) tasks.push(() => loadEntity(person.entity_id));
+      } else if (topicLevel) {
+        for (const node of topicNodes.slice(0, 8)) tasks.push(() => loadArticleDetails(node.pick.article_id), () => loadStory(String(node.pick.article_id)));
+      }
+      let cursor = 0;
+      const worker = async () => { while (!cancelled && cursor < tasks.length) { const task = tasks[cursor++]; try { await task(); } catch { /* best effort */ } } };
+      void Promise.all([worker(), worker()]);
+    }, 300);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [articleLevel?.article.article_id, topicLevel?.kind, topicLevel?.label, articleGraph, topicNodes, people]);
   const articleTopics = articleGraph.topics.slice(0, 5);
   const cx = width / 2, cy = mapHeight * 0.44;
   const peoplePoints = people.map((person, index) => ({ person, x: cx + (index - (people.length - 1) / 2) * Math.min(124, width * 0.34), y: Math.max(72, cy - 170) }));
@@ -302,12 +373,12 @@ export function BiggerPictureGraph({ story, articleId, onClose }: { story: Bigge
     const persons = graph.entities.filter(isPerson).slice(0, 3).map((person, index, all) => ({ person, x: cx + (index - (all.length - 1) / 2) * 120, y: Math.max(72, cy - 155) }));
     const lines: LineItem[] = [...connections.map((n) => ({ key: `t${n.label}`, x1: cx, y1: cy, x2: n.x, y2: n.y, stroke: "#E2B77A", width: 1.5 })), ...persons.map((n) => ({ key: `p${n.person.entity_id}`, x1: cx, y1: cy, x2: n.x, y2: n.y, stroke: "#BEB6A9", width: 1.4 }))];
     return <View style={{ width, height: mapHeight }}>
-      <Svg width={width} height={mapHeight} style={StyleSheet.absoluteFill}>{lines.map((line) => <Line key={line.key} x1={line.x1} y1={line.y1} x2={line.x2} y2={line.y2} stroke={line.stroke} strokeWidth={line.width} />)}</Svg>
-      {persons.map(({ person, x, y }) => {
+      <Animated.View pointerEvents="none" entering={FadeIn.delay(reducedMotion ? 0 : 220).duration(200)} style={StyleSheet.absoluteFill}><Svg width={width} height={mapHeight}>{lines.map((line) => <Line key={line.key} x1={line.x1} y1={line.y1} x2={line.x2} y2={line.y2} stroke={line.stroke} strokeWidth={line.width} />)}</Svg></Animated.View>
+      {persons.map(({ person, x, y }, index) => {
         const initials = person.name.split(/\s+/).slice(0, 2).map((p) => p[0]).join("").toUpperCase();
-        return <TouchableOpacity key={person.entity_id} onPress={() => { startFlight("person", person.name, null, x, y); void enterPerson(person.entity_id, person.name); }} style={[styles.personBubble, { left: x - 32, top: y - 30 }]}><View style={styles.personCircle}><Text style={styles.initials}>{initials}</Text></View><Text numberOfLines={1} style={styles.personName}>{shortPersonName(person.name)}</Text></TouchableOpacity>;
+        return <Animated.View key={person.entity_id} entering={burstFrom(cx - x, cy - y, index, reducedMotion)} style={[styles.personBubble, { left: x - 32, top: y - 30 }]}><Squish onPress={() => { startFlight("person", person.name, null, x, y); void enterPerson(person.entity_id, person.name); }} style={{ alignItems: "center", width: "100%" }}><View style={styles.personCircle}><Text style={styles.initials}>{initials}</Text></View><Text numberOfLines={1} style={styles.personName}>{shortPersonName(person.name)}</Text></Squish></Animated.View>;
       })}
-      {connections.map((node) => <TouchableOpacity key={node.label} onPress={() => { startFlight("topic", node.label, null, node.x, node.y); void enterTopic(node.label); }} style={[styles.topicBubble, { left: node.x - 62, top: node.y - 26 }]}><View style={styles.topicCircle}><Text style={styles.topicHash}>#</Text></View><Text numberOfLines={3} style={styles.topicName}>{node.label}</Text></TouchableOpacity>)}
+      {connections.map((node, index) => <Animated.View key={node.label} entering={burstFrom(cx - node.x, cy - node.y, persons.length + index, reducedMotion)} style={[styles.topicBubble, { left: node.x - 62, top: node.y - 26 }]}><Squish onPress={() => { startFlight("topic", node.label, null, node.x, node.y); void enterTopic(node.label); }} style={{ alignItems: "center", width: "100%" }}><View style={styles.topicCircle}><Text style={styles.topicHash}>#</Text></View><Text numberOfLines={3} style={styles.topicName}>{node.label}</Text></Squish></Animated.View>)}
       <TouchableOpacity onPress={enterSameStory} style={[styles.sameStory, { left: Math.min(width - 126, cx + 78), top: cy - 28 }]}><Text style={{ color: "white", fontWeight: "800", fontSize: 12 }}>◐ Same story</Text></TouchableOpacity>
       <CenterArticle article={focus} label={stack.length === 0 ? "This story" : outletDisplayName(focus.publisher ?? "Source")} />
     </View>;
@@ -315,14 +386,14 @@ export function BiggerPictureGraph({ story, articleId, onClose }: { story: Bigge
 
   const renderTopicLevel = () => <View style={{ width, height: mapHeight }}>
     <LeanGround width={width} height={mapHeight} />
-    <Svg width={width} height={mapHeight} style={StyleSheet.absoluteFill} pointerEvents="none">
+    <Animated.View pointerEvents="none" entering={FadeIn.delay(reducedMotion ? 0 : 220).duration(200)} style={StyleSheet.absoluteFill}><Svg width={width} height={mapHeight}>
       {topicConnections.map((line) => <Line key={line.key} x1={line.x1} y1={line.y1} x2={line.x2} y2={line.y2} stroke={line.stroke} strokeWidth={line.width} />)}
       {allDots.map(({ item, x, y }) => <Circle key={item.article_id} cx={x} cy={y} r={3.2} fill={leanColor(articleCoordinates(item.x))} stroke="white" strokeWidth={1} opacity={0.72} />)}
-    </Svg>
+    </Svg></Animated.View>
     <View style={[styles.topicCenter, { left: cx - 100, top: mapHeight * 0.43 - 28 }]}><Text numberOfLines={2} style={styles.topicCenterText}># {topicLevel?.label}</Text></View>
-    {topicNodes.map((node) => <View key={node.publisher} style={[styles.photoNode, { left: node.x - 45, top: node.y - 38 }]}>
+    {topicNodes.map((node, index) => <Animated.View key={node.publisher} entering={burstFrom(cx - node.x, mapHeight * 0.43 - node.y, index, reducedMotion)} style={[styles.photoNode, { left: node.x - 45, top: node.y - 38 }]}>
       <PhotoBubble article={node.pick} border={leanColor(node.leanX)} onPress={() => tapTopicOutlet(node)} label={outletDisplayName(node.publisher)} />
-    </View>)}
+    </Animated.View>)}
     <AxisLabels width={width} height={mapHeight} />
   </View>;
 
@@ -352,25 +423,26 @@ export function BiggerPictureGraph({ story, articleId, onClose }: { story: Bigge
   return <View style={[styles.root, { paddingTop: insets.top }]}>
     <View style={styles.header}>
       <TouchableOpacity onPress={back} hitSlop={12} style={styles.icon}><Text style={styles.backGlyph}>‹</Text></TouchableOpacity>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.trail} contentContainerStyle={{ alignItems: "center" }}>
+      <ScrollView ref={trailRef} horizontal showsHorizontalScrollIndicator={false} style={styles.trail} contentContainerStyle={{ alignItems: "center" }} onContentSizeChange={(contentWidth) => { trailRef.current?.scrollTo({ x: contentWidth, animated: !reducedMotion }); }}>
         <Text onPress={() => popTo(0)} style={[styles.crumb, !current && styles.crumbActive]}>Story</Text>
         {stack.map((level, index) => <Fragment key={`${level.kind}-${index}`}><Text style={styles.separator}> › </Text><Text numberOfLines={1} onPress={() => popTo(index + 1)} style={[styles.crumb, index === stack.length - 1 && styles.crumbActive]}>{level.label}</Text></Fragment>)}
       </ScrollView>
       <TouchableOpacity onPress={close} hitSlop={12} style={styles.icon}><Text style={styles.closeGlyph}>×</Text></TouchableOpacity>
     </View>
     <View style={[styles.map, { height: mapHeight }]}>
-      <Animated.View key={current ? `${current.kind}:${current.label}` : "root-article"} entering={FadeIn.duration(220)} exiting={FadeOut.duration(150)} style={StyleSheet.absoluteFill}>
+      <Animated.View key={current ? `${current.kind}:${current.label}` : "root-article"} entering={FadeIn.duration(reducedMotion ? 110 : 140)} exiting={reducedMotion ? FadeOut.duration(80) : foldOut} style={[StyleSheet.absoluteFill, loading && { opacity: 0.5 }]}>
         {!topicLevel && !sameLevel && currentArticle ? renderArticleLevel(currentArticle, articleGraph) : null}
         {topicLevel ? renderTopicLevel() : null}
       {sameLevel ? <SourcesMap nodes={layoutStoryArticles(sameLevel.graph.articles, width, mapHeight, undefined, sameLevel.graph.articles, "map", { root: sameLevel.article })} width={width} height={mapHeight} selectedId={undefined} ownId={String(sameLevel.article.article_id)} ownImage={sameLevel.article.image_url} centerKey={String(sameLevel.article.article_id)} centerLabel={"This story"} onSelect={(node: ArticleMapNode) => void enterArticle(node.article)} mapScale={mapScale} mapX={mapX} mapY={mapY} /> : null}
       </Animated.View>
       {flightVisual ? <Animated.View pointerEvents="none" style={[styles.flight, { borderColor: flightVisual.kind === "topic" ? C.amber : flightVisual.kind === "person" ? C.green : "white", backgroundColor: flightVisual.kind === "topic" ? "#FFF7EA" : "white", alignItems: "center", justifyContent: "center" }, flightStyle]}>{flightVisual.image ? <Image source={{ uri: flightVisual.image }} cachePolicy="memory-disk" contentFit="cover" style={{ width: 62, height: 62, borderRadius: 31 }} /> : <Text style={{ color: flightVisual.kind === "topic" ? "#4A3B22" : "#527044", fontSize: 16, fontWeight: "900" }}>{flightVisual.kind === "topic" ? `# ${flightVisual.label.slice(0, 2)}` : flightVisual.kind === "person" ? flightVisual.label.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase() : flightVisual.label.slice(0, 3)}</Text>}</Animated.View> : null}
-      {loading ? <View pointerEvents="none" style={styles.dim}><ActivityIndicator color={C.orange} size="small" /></View> : null}
+      {loading ? <View pointerEvents="none" style={styles.dim} /> : null}
       {notice ? <Text style={styles.toast}>{notice}</Text> : null}
     </View>
     <Animated.View style={[styles.sheet, sheetStyle]}>
       <GestureDetector gesture={pan}><TouchableOpacity onPress={toggleSheet} style={styles.grabArea}><View style={styles.grabber} /></TouchableOpacity></GestureDetector>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 95 }} showsVerticalScrollIndicator={false}>
+        <Animated.View key={topicLevel ? `t:${topicLevel.kind}:${topicLevel.label}` : sameLevel ? "same" : `a:${currentArticle?.article_id ?? "root"}`} entering={reducedMotion ? FadeIn.duration(110) : riseIn}>
         <Text style={[styles.kicker, topicLevel && { color: C.amber }]}>{topicLevel ? `${topicLevel.kind === "person" ? "PERSON" : "TOPIC"} · ${topicArticles.length} ARTICLES · MOST RECENT` : sameLevel ? "SAME STORY · LEAN MAP" : `${currentArticle?.publisher?.toUpperCase() ?? "STORY"} · ${age(currentArticle?.ts_pub).toUpperCase()}${articleLevel?.reachedFrom && isNewestOfGroup ? ` · NEWEST OF ${articleLevel.reachedFrom.count}` : ""}`}</Text>
         {topicLevel ? <>
           <Text style={styles.sheetTitle}>{topicLevel.label}</Text>
@@ -384,7 +456,7 @@ export function BiggerPictureGraph({ story, articleId, onClose }: { story: Bigge
             <Text style={styles.sectionTitle}>LATEST</Text>{topicArticles.slice(0, 30).map((item) => <ArticleRow key={item.article_id} article={details[item.article_id] ?? item} onPress={() => void enterArticle(item)} />)}
           </> : null}
         </> : currentArticle ? <>
-          <View style={styles.articleHeading}><View style={{ flex: 1 }}><Text style={[styles.sheetTitle, !expanded && { fontSize: 16, lineHeight: 19 }]} numberOfLines={!expanded ? 3 : undefined}>{currentArticle.title}</Text></View><Image source={currentArticle.image_url ? { uri: currentArticle.image_url } : undefined} cachePolicy="memory-disk" contentFit="cover" style={styles.headingThumb} /></View>
+          <View style={styles.articleHeading}><View style={{ flex: 1 }}><Text style={[styles.sheetTitle, !expanded && { fontSize: 16, lineHeight: 19 }]} numberOfLines={!expanded ? 3 : undefined}>{currentArticle.title}</Text></View><Image source={currentArticle.image_url ? { uri: currentArticle.image_url } : undefined} transition={200} cachePolicy="memory-disk" contentFit="cover" style={styles.headingThumb} /></View>
           {!expanded ? <>
             {!!currentArticle.meta?.summary && <Text numberOfLines={3} style={styles.summary}><Text style={styles.summaryLabel}>SUMMARY  </Text>{currentArticle.meta.summary}</Text>}
             <ArticleMapCard article={currentArticle} otherArticles={articleGroup} compact />
@@ -400,6 +472,7 @@ export function BiggerPictureGraph({ story, articleId, onClose }: { story: Bigge
           <Text style={styles.sheetTitle}>Same story coverage</Text>
           {expanded ? (sameLevel?.graph.articles ?? []).map((item) => <ArticleRow key={item.article_id} article={item} onPress={() => openArticle(item)} />) : null}
         </>}
+        </Animated.View>
       </ScrollView>
       {expanded && currentArticle && !topicLevel && !sameLevel ? <View style={styles.pinned}><TouchableOpacity onPress={() => openArticle(currentArticle)} style={styles.readButton}><Text style={styles.readText}>Read article › <Text style={styles.domain}>{currentArticle.publisher ?? ""}</Text></Text></TouchableOpacity></View> : null}
     </Animated.View>
@@ -426,5 +499,5 @@ const styles = StyleSheet.create({
   sheet: { position: "absolute", bottom: 0, left: 0, right: 0, backgroundColor: C.cream, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 3, elevation: 12, shadowColor: "#382F24", shadowOpacity: .14, shadowRadius: 10, zIndex: 20 }, grabArea: { height: 30, alignItems: "center", justifyContent: "center" }, grabber: { width: 42, height: 5, borderRadius: 4, backgroundColor: "#DED4C4" }, kicker: { color: C.muted, fontFamily: "Georgia", fontSize: 10, letterSpacing: 1.1, fontWeight: "800", marginBottom: 5 }, sheetTitle: { color: C.ink, fontSize: 18, lineHeight: 23, fontWeight: "900", marginBottom: 7 }, summary: { color: "#403930", fontSize: 13, lineHeight: 18, marginTop: 4 }, summaryLabel: { color: "#6F9A57", fontSize: 10, fontWeight: "900", letterSpacing: .8 }, articleHeading: { flexDirection: "row", gap: 10, alignItems: "flex-start" }, headingThumb: { width: 62, height: 62, borderRadius: 12, backgroundColor: "#EAE3D8" },
   leanCard: { borderWidth: 1, borderColor: "#ECE3D3", backgroundColor: "#FBF8F1", borderRadius: 16, padding: 9, marginTop: 9 }, compactLean: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 10 }, swipeWhy: { marginTop: 4, color: C.muted, fontSize: 11, fontWeight: "700" }, miniMap: { height: 112, backgroundColor: "#F3EFE6", borderRadius: 11, overflow: "hidden", borderWidth: 1, borderColor: "#E6DCCB" }, miniDotLayer: { position: "absolute", inset: 0 }, miniAxis: { position: "absolute", zIndex: 3, fontSize: 8, letterSpacing: 1, fontWeight: "900" }, thisArticle: { position: "absolute", backgroundColor: "#FFFDFA", color: C.ink, fontSize: 9, fontWeight: "800", paddingHorizontal: 5, borderRadius: 6, zIndex: 4 }, leanTags: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 }, leanTag: { overflow: "hidden", borderRadius: 12, paddingHorizontal: 8, paddingVertical: 5, fontSize: 10.5, fontWeight: "900" }, explanation: { marginTop: 9, padding: 10, borderRadius: 12, color: "#403930", backgroundColor: "#F3EFE6", fontSize: 12, lineHeight: 17 }, explanationTitle: { color: "#9A3C37", fontWeight: "900" },
   actionRow: { flexDirection: "row", alignItems: "center", gap: 9, marginTop: 10, flexWrap: "wrap" }, readButton: { backgroundColor: C.ink, borderRadius: 16, paddingHorizontal: 15, paddingVertical: 10, alignSelf: "flex-start" }, readText: { color: "white", fontSize: 13, fontWeight: "900" }, domain: { color: "#D0C7BC", fontWeight: "600", fontSize: 10 }, moreButton: { borderWidth: 1, borderColor: "#E2D8C6", borderRadius: 16, paddingHorizontal: 10, paddingVertical: 8 }, moreText: { color: C.muted, fontSize: 10, fontWeight: "800" }, hint: { color: C.muted, fontSize: 10, fontWeight: "700" },
-  addButton: { backgroundColor: C.amber, borderRadius: 17, paddingVertical: 10, paddingHorizontal: 14, alignSelf: "flex-start", marginTop: 10 }, addText: { color: "white", fontWeight: "900", fontSize: 13 }, sectionTitle: { color: "#9A8F80", fontSize: 10, fontWeight: "900", letterSpacing: 1.2, marginTop: 16, marginBottom: 8 }, leanBar: { height: 10, borderRadius: 5, overflow: "hidden", flexDirection: "row", gap: 2 }, barLabels: { color: C.muted, fontSize: 9, fontWeight: "800", marginTop: 5 }, outletChips: { flexDirection: "row", flexWrap: "wrap", gap: 6 }, outletChip: { borderWidth: 1, borderColor: "#E2D8C6", backgroundColor: "#F3EEE4", color: C.ink, borderRadius: 16, paddingHorizontal: 9, paddingVertical: 6, fontSize: 11, fontWeight: "800" }, articleRow: { flexDirection: "row", alignItems: "center", gap: 9, paddingVertical: 7, borderBottomWidth: 1, borderBottomColor: "#F1EBE0" }, rowThumb: { width: 42, height: 42, borderRadius: 9, backgroundColor: "#EAE3D8" }, rowTitle: { color: C.ink, fontSize: 12, lineHeight: 15, fontWeight: "800" }, rowMeta: { color: C.muted, fontSize: 10, marginTop: 3, fontWeight: "700" }, pinned: { position: "absolute", bottom: 0, left: 0, right: 0, paddingHorizontal: 20, paddingVertical: 12, backgroundColor: C.cream, borderTopWidth: 1, borderColor: "#F1EBE0" }, flight: { position: "absolute", width: 68, height: 68, borderRadius: 34, borderWidth: 3, borderColor: "white", zIndex: 19, overflow: "hidden" }, dim: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(247,243,234,.42)", alignItems: "center", justifyContent: "center", zIndex: 15 }, toast: { position: "absolute", bottom: 20, left: 20, backgroundColor: C.ink, color: "white", padding: 10, borderRadius: 10, zIndex: 18 },
+  addButton: { backgroundColor: C.amber, borderRadius: 17, paddingVertical: 10, paddingHorizontal: 14, alignSelf: "flex-start", marginTop: 10 }, addText: { color: "white", fontWeight: "900", fontSize: 13 }, sectionTitle: { color: "#9A8F80", fontSize: 10, fontWeight: "900", letterSpacing: 1.2, marginTop: 16, marginBottom: 8 }, leanBar: { height: 10, borderRadius: 5, overflow: "hidden", flexDirection: "row", gap: 2 }, barLabels: { color: C.muted, fontSize: 9, fontWeight: "800", marginTop: 5 }, outletChips: { flexDirection: "row", flexWrap: "wrap", gap: 6 }, outletChip: { borderWidth: 1, borderColor: "#E2D8C6", backgroundColor: "#F3EEE4", color: C.ink, borderRadius: 16, paddingHorizontal: 9, paddingVertical: 6, fontSize: 11, fontWeight: "800" }, articleRow: { flexDirection: "row", alignItems: "center", gap: 9, paddingVertical: 7, borderBottomWidth: 1, borderBottomColor: "#F1EBE0" }, rowThumb: { width: 42, height: 42, borderRadius: 9, backgroundColor: "#EAE3D8" }, rowTitle: { color: C.ink, fontSize: 12, lineHeight: 15, fontWeight: "800" }, rowMeta: { color: C.muted, fontSize: 10, marginTop: 3, fontWeight: "700" }, pinned: { position: "absolute", bottom: 0, left: 0, right: 0, paddingHorizontal: 20, paddingVertical: 12, backgroundColor: C.cream, borderTopWidth: 1, borderColor: "#F1EBE0" }, flight: { position: "absolute", width: 68, height: 68, borderRadius: 34, borderWidth: 3, borderColor: "white", zIndex: 19, overflow: "hidden" }, dim: { ...StyleSheet.absoluteFillObject, backgroundColor: "transparent", zIndex: 15 }, toast: { position: "absolute", bottom: 20, left: 20, backgroundColor: C.ink, color: "white", padding: 10, borderRadius: 10, zIndex: 18 },
 });
