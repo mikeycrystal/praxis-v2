@@ -75,38 +75,38 @@ function Squish({ onPress, style, children }: { onPress: () => void; style?: any
     style={[style, animated]}>{children}</AnimatedPressable>;
 }
 
+// Calm pass (Ayuka 11/23): no grid dots, lighter axes. Ground variant: "full" = blue->red across the map,
+// "edge" = color only in the outer quarter on each side (neutral middle), "plain" = no color (tile borders carry lean).
+export let LEAN_GROUND: "full" | "edge" | "plain" = "edge";
 function LeanGround({ width, height }: { width: number; height: number }) {
-  const dots = useMemo(() => {
-    const result = [];
-    for (let y = 8; y < height; y += 22) for (let x = 8; x < width; x += 22) result.push(<Circle key={`${x}-${y}`} cx={x} cy={y} r={1.25} fill="#B5A994" opacity={0.75} />);
-    return result;
-  }, [width, height]);
+  const stops = LEAN_GROUND === "full"
+    ? [["0", "#CBD8EC"], ["0.38", "#E6E6E6"], ["0.5", "#F2EEE6"], ["0.62", "#EDE3DC"], ["1", "#EECDC6"]]
+    : LEAN_GROUND === "edge"
+      ? [["0", "#DCE4F0"], ["0.24", "#F3EFE7"], ["0.76", "#F3EFE7"], ["1", "#F2DDD8"]]
+      : [["0", "#F4F0E8"], ["1", "#F4F0E8"]];
   return <View pointerEvents="none" style={StyleSheet.absoluteFill}>
     <Svg width={width} height={height}>
-      {/* Clearer lean ground (Ayuka 11/22): stronger left-blue / right-red, firmer center axes. */}
-      <Defs><LinearGradient id="topicGround" x1="0%" y1="0%" x2="100%" y2="0%"><Stop offset="0" stopColor="#CBD8EC" /><Stop offset="0.38" stopColor="#E6E6E6" /><Stop offset="0.5" stopColor="#F2EEE6" /><Stop offset="0.62" stopColor="#EDE3DC" /><Stop offset="1" stopColor="#EECDC6" /></LinearGradient>
-        <LinearGradient id="topicTop" x1="0%" y1="0%" x2="0%" y2="100%"><Stop offset="0" stopColor="#FFFFFF" stopOpacity="0.28" /><Stop offset="0.5" stopColor="#FFFFFF" stopOpacity="0" /><Stop offset="1" stopColor="#8A7A62" stopOpacity="0.06" /></LinearGradient></Defs>
+      <Defs><LinearGradient id="topicGround" x1="0%" y1="0%" x2="100%" y2="0%">{stops.map(([offset, color]) => <Stop key={offset} offset={offset} stopColor={color} />)}</LinearGradient></Defs>
       <Rect width={width} height={height} fill="url(#topicGround)" />
-      <Rect width={width} height={height} fill="url(#topicTop)" />{dots}
-      <Line x1={width / 2} y1={0} x2={width / 2} y2={height} stroke="#9C8E79" strokeWidth={1.3} strokeDasharray="6 4" />
-      <Line x1={0} y1={height / 2} x2={width} y2={height / 2} stroke="#9C8E79" strokeWidth={1.3} strokeDasharray="6 4" />
+      <Line x1={width / 2} y1={0} x2={width / 2} y2={height} stroke="#B9AD9A" strokeWidth={1} strokeDasharray="3 5" opacity={0.6} />
+      <Line x1={0} y1={height / 2} x2={width} y2={height / 2} stroke="#B9AD9A" strokeWidth={1} strokeDasharray="3 5" opacity={0.6} />
     </Svg>
   </View>;
 }
 
 function AxisLabels({ width, height }: { width: number; height: number }) {
   return <View pointerEvents="none" style={[StyleSheet.absoluteFill, { width, height, zIndex: 20 }]}>
-    <Text style={[styles.axisTag, { left: 6, top: height / 2 - 9, color: "#4F7CC9" }]}>◂ LEFT</Text>
-    <Text style={[styles.axisTag, { right: 6, top: height / 2 - 9, color: "#C9584F" }]}>RIGHT ▸</Text>
-    <Text style={[styles.axisTag, { top: 10, alignSelf: "center", color: "#6F9A5C" }]}>▴ HARD NEWS</Text>
-    <Text style={[styles.axisTag, { bottom: 8, alignSelf: "center", color: "#6F9A5C" }]}>OPINION ▾</Text>
+    <Text style={[styles.axisTag, { left: 6, top: height / 2 - 9, color: "#4F7CC9" }]}>LEFT</Text>
+    <Text style={[styles.axisTag, { right: 6, top: height / 2 - 9, color: "#C9584F" }]}>RIGHT</Text>
+    <Text style={[styles.axisTag, { top: 10, alignSelf: "center", color: "#6F9A5C" }]}>HARD NEWS</Text>
+    <Text style={[styles.axisTag, { bottom: 8, alignSelf: "center", color: "#6F9A5C" }]}>OPINION</Text>
   </View>;
 }
 
 function PhotoBubble({ article, size = 54, border, onPress, count, label }: { article: StoryArticle; size?: number; border: string; onPress: () => void; count?: number; label?: string }) {
   return <Squish onPress={onPress} style={{ alignItems: "center", width: 90 }}>
-    <View style={{ width: size, height: size, borderRadius: 14, borderWidth: 3, borderColor: border, backgroundColor: "#fff", alignItems: "center", justifyContent: "center" }}>
-      {article.image_url ? <Image source={{ uri: article.image_url }} transition={200} cachePolicy="memory-disk" contentFit="cover" style={{ width: size - 6, height: size - 6, borderRadius: 11, backgroundColor: "#EAE3D8" }} /> : getSourceLogo(article.publisher ?? "") ? <Image source={getSourceLogo(article.publisher ?? "")!} contentFit="contain" style={{ width: size - 18, height: size - 18 }} /> : <Text style={{ color: C.muted, fontWeight: "900" }}>{outletDisplayName(article.publisher ?? "?").slice(0, 3).toUpperCase()}</Text>}
+    <View style={{ width: size, height: size, borderRadius: 14, borderWidth: 2, borderColor: border, backgroundColor: "#fff", alignItems: "center", justifyContent: "center", shadowColor: "#3A2E1E", shadowOpacity: 0.14, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 3 }}>
+      {article.image_url ? <Image source={{ uri: article.image_url }} transition={200} cachePolicy="memory-disk" contentFit="cover" style={{ width: size - 4, height: size - 4, borderRadius: 12, backgroundColor: "#EAE3D8" }} /> : getSourceLogo(article.publisher ?? "") ? <Image source={getSourceLogo(article.publisher ?? "")!} contentFit="contain" style={{ width: size - 18, height: size - 18 }} /> : <Text style={{ color: C.muted, fontWeight: "900" }}>{outletDisplayName(article.publisher ?? "?").slice(0, 3).toUpperCase()}</Text>}
       {!!count && count > 1 && <Text style={[styles.countBadge, { backgroundColor: border }]}>×{count}</Text>}
     </View>
     <Text numberOfLines={1} style={styles.bubbleLabel}>{label ?? outletDisplayName(article.publisher ?? "Source")}</Text>
@@ -341,10 +341,6 @@ export function BiggerPictureGraph({ story, articleId, onClose }: { story: Bigge
     startFlight("article", node.publisher, node.pick.image_url, node.x, node.y);
     void enterArticle(node.pick);
   }, [startFlight, enterArticle]);
-  const allDots = useMemo(() => {
-    const represented = new Set(topicNodes.map((node) => node.pick.article_id));
-    return topicArticles.filter((item) => !represented.has(item.article_id) && item.x != null && item.y != null).map((item) => ({ item, x: width / 2 + articleCoordinates(item.x) / 100 * width * 0.42, y: mapHeight / 2 - articleCoordinates(item.y) / 100 * mapHeight * 0.38 }));
-  }, [topicArticles, topicNodes, width, mapHeight]);
   const article = articleLevel?.article ?? rootArticle;
   const articleGraph = articleLevel?.graph ?? story;
   const people = useMemo(() => topPeople(articleGraph.entities), [articleGraph]);
@@ -399,12 +395,11 @@ export function BiggerPictureGraph({ story, articleId, onClose }: { story: Bigge
   const renderTopicLevel = () => <View style={{ width, height: mapHeight }}>
     <LeanGround width={width} height={mapHeight} />
     <Animated.View pointerEvents="none" entering={FadeIn.delay(reducedMotion ? 0 : 220).duration(200)} style={StyleSheet.absoluteFill}><Svg width={width} height={mapHeight}>
-      {topicConnections.map((line) => <Line key={line.key} x1={line.x1} y1={line.y1} x2={line.x2} y2={line.y2} stroke={line.stroke} strokeWidth={line.width} />)}
-      {allDots.map(({ item, x, y }) => <Circle key={item.article_id} cx={x} cy={y} r={3.2} fill={leanColor(articleCoordinates(item.x))} stroke="white" strokeWidth={1} opacity={0.72} />)}
+      {topicConnections.map((line) => <Line key={line.key} x1={line.x1} y1={line.y1} x2={line.x2} y2={line.y2} stroke={line.stroke} strokeWidth={1} opacity={0.35} />)}
       {/* If a bubble had to be nudged off its rated spot to avoid overlap, a ring + thin tether marks the exact spot. */}
-      {topicNodes.filter((node) => node.homeX != null && node.homeY != null && Math.hypot(node.x - node.homeX!, node.y - 8 - node.homeY!) > 16).map((node) => <Fragment key={`home-${node.publisher}`}>
-        <Line x1={node.homeX!} y1={node.homeY!} x2={node.x} y2={node.y - 8} stroke={leanColor(node.leanX)} strokeWidth={1} strokeDasharray="2 3" opacity={0.75} />
-        <Circle cx={node.homeX!} cy={node.homeY!} r={4} fill="white" stroke={leanColor(node.leanX)} strokeWidth={2} />
+      {topicNodes.filter((node) => node.homeX != null && node.homeY != null && Math.hypot(node.x - node.homeX!, node.y - 8 - node.homeY!) > 30).map((node) => <Fragment key={`home-${node.publisher}`}>
+        <Line x1={node.homeX!} y1={node.homeY!} x2={node.x} y2={node.y - 8} stroke={leanColor(node.leanX)} strokeWidth={1} strokeDasharray="1 4" strokeLinecap="round" opacity={0.45} />
+        <Circle cx={node.homeX!} cy={node.homeY!} r={2.5} fill={leanColor(node.leanX)} opacity={0.6} />
       </Fragment>)}
     </Svg></Animated.View>
     <View pointerEvents="none" style={[styles.hub, { left: cx - 100, top: hubY - 34 }]}>
@@ -517,8 +512,8 @@ const styles = StyleSheet.create({
   personBubble: { position: "absolute", width: 78, alignItems: "center", zIndex: 4 }, personCircle: { width: 58, height: 58, borderRadius: 29, borderWidth: 3, borderColor: C.green, backgroundColor: "#fff", alignItems: "center", justifyContent: "center" }, initials: { color: "#527044", fontSize: 17, fontWeight: "900" }, personName: { marginTop: 3, color: C.ink, backgroundColor: "rgba(255,253,250,.92)", borderRadius: 7, paddingHorizontal: 5, fontSize: 11, fontWeight: "800", maxWidth: 86 },
   topicBubble: { position: "absolute", width: 124, alignItems: "center", zIndex: 5 }, topicCircle: { width: 52, height: 52, borderRadius: 26, borderWidth: 2, borderColor: "#F0C98A", backgroundColor: "#FFF4E3", alignItems: "center", justifyContent: "center" }, topicHash: { color: C.amber, fontSize: 22, fontWeight: "900" }, topicName: { marginTop: 3, color: C.ink, backgroundColor: "rgba(255,253,250,.92)", borderRadius: 7, paddingHorizontal: 5, fontSize: 10.5, lineHeight: 13, fontWeight: "800", textAlign: "center", maxWidth: 124 },
   articleTopic: { position: "absolute", flexDirection: "row", alignItems: "center", backgroundColor: "#FFF7EA", borderRadius: 20, borderWidth: 1, borderColor: "#F0C98A", paddingVertical: 5, paddingLeft: 5, paddingRight: 10, height: 34, maxWidth: 180, zIndex: 5 }, hashCircle: { width: 24, height: 24, borderRadius: 12, backgroundColor: C.amber, alignItems: "center", justifyContent: "center", marginRight: 6 }, articleTopicText: { color: "#4A3B22", fontWeight: "800", fontSize: 11.5, maxWidth: 140 }, sameStory: { position: "absolute", backgroundColor: C.ink, paddingHorizontal: 11, paddingVertical: 8, borderRadius: 17, zIndex: 10 },
-  axisTag: { position: "absolute", fontSize: 10, fontWeight: "900", letterSpacing: 1.1, zIndex: 20, backgroundColor: "rgba(247,243,234,.85)", paddingHorizontal: 4, borderRadius: 4, overflow: "hidden" }, hub: { position: "absolute", width: 200, alignItems: "center", zIndex: 7 }, hubCircle: { width: 68, height: 68, borderRadius: 34, alignItems: "center", justifyContent: "center" }, hubTopic: { backgroundColor: "#FFF4E3", borderWidth: 2, borderColor: "#F0C98A" }, hubPerson: { backgroundColor: "#fff", borderWidth: 3, borderColor: C.green }, hubInitials: { color: "#527044", fontSize: 20, fontWeight: "900" }, hubName: { marginTop: 5, color: "#4A3B22", fontWeight: "800", fontSize: 13.5, lineHeight: 17, textAlign: "center", backgroundColor: "rgba(255,253,250,.94)", borderRadius: 9, paddingHorizontal: 8, paddingVertical: 2, overflow: "hidden" },
-  topicCenter: { position: "absolute", width: 200, alignItems: "center", paddingVertical: 8, paddingHorizontal: 14, borderRadius: 24, backgroundColor: "#FFF7EA", borderWidth: 2, borderColor: "#E9A24A", zIndex: 7 }, topicCenterText: { color: "#4A3B22", fontWeight: "900", fontSize: 14, textAlign: "center" }, photoNode: { position: "absolute", width: 90, height: 95, alignItems: "center", zIndex: 5 }, countBadge: { position: "absolute", right: -9, top: -7, borderRadius: 10, paddingHorizontal: 5, color: "white", borderWidth: 2, borderColor: C.bg, overflow: "hidden", fontSize: 10, fontWeight: "900" }, bubbleLabel: { marginTop: 3, paddingHorizontal: 5, color: C.ink, backgroundColor: "rgba(255,253,250,.92)", borderRadius: 6, maxWidth: 92, fontSize: 10, fontWeight: "800", textAlign: "center" }, extraDot: { position: "absolute", width: 7, height: 7, borderRadius: 4, borderWidth: 1, borderColor: "white", zIndex: 8 },
+  axisTag: { position: "absolute", fontSize: 8.5, fontWeight: "700", letterSpacing: 1.4, zIndex: 20, opacity: 0.75, paddingHorizontal: 4 }, hub: { position: "absolute", width: 200, alignItems: "center", zIndex: 7 }, hubCircle: { width: 68, height: 68, borderRadius: 34, alignItems: "center", justifyContent: "center" }, hubTopic: { backgroundColor: "#FFF4E3", borderWidth: 2, borderColor: "#F0C98A" }, hubPerson: { backgroundColor: "#fff", borderWidth: 3, borderColor: C.green }, hubInitials: { color: "#527044", fontSize: 20, fontWeight: "900" }, hubName: { marginTop: 5, color: "#4A3B22", fontWeight: "800", fontSize: 13.5, lineHeight: 17, textAlign: "center", backgroundColor: "rgba(255,253,250,.94)", borderRadius: 9, paddingHorizontal: 8, paddingVertical: 2, overflow: "hidden" },
+  topicCenter: { position: "absolute", width: 200, alignItems: "center", paddingVertical: 8, paddingHorizontal: 14, borderRadius: 24, backgroundColor: "#FFF7EA", borderWidth: 2, borderColor: "#E9A24A", zIndex: 7 }, topicCenterText: { color: "#4A3B22", fontWeight: "900", fontSize: 14, textAlign: "center" }, photoNode: { position: "absolute", width: 90, height: 95, alignItems: "center", zIndex: 5 }, countBadge: { position: "absolute", right: -9, top: -7, borderRadius: 10, paddingHorizontal: 5, color: "white", borderWidth: 2, borderColor: C.bg, overflow: "hidden", fontSize: 10, fontWeight: "900" }, bubbleLabel: { marginTop: 4, paddingHorizontal: 2, color: "#3B342B", maxWidth: 92, fontSize: 10, fontWeight: "700", textAlign: "center", textShadowColor: "rgba(255,253,248,.95)", textShadowRadius: 4, textShadowOffset: { width: 0, height: 0 } }, extraDot: { position: "absolute", width: 7, height: 7, borderRadius: 4, borderWidth: 1, borderColor: "white", zIndex: 8 },
   sheet: { position: "absolute", bottom: 0, left: 0, right: 0, backgroundColor: C.cream, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 3, elevation: 12, shadowColor: "#382F24", shadowOpacity: .14, shadowRadius: 10, zIndex: 20 }, grabArea: { height: 30, alignItems: "center", justifyContent: "center" }, grabber: { width: 42, height: 5, borderRadius: 4, backgroundColor: "#DED4C4" }, kicker: { color: C.muted, fontFamily: "Georgia", fontSize: 10, letterSpacing: 1.1, fontWeight: "800", marginBottom: 5 }, sheetTitle: { color: C.ink, fontSize: 18, lineHeight: 23, fontWeight: "900", marginBottom: 7 }, summary: { color: "#403930", fontSize: 13, lineHeight: 18, marginTop: 4 }, summaryLabel: { color: "#6F9A57", fontSize: 10, fontWeight: "900", letterSpacing: .8 }, articleHeading: { flexDirection: "row", gap: 10, alignItems: "flex-start" }, headingThumb: { width: 62, height: 62, borderRadius: 12, backgroundColor: "#EAE3D8" },
   leanCard: { borderWidth: 1, borderColor: "#ECE3D3", backgroundColor: "#FBF8F1", borderRadius: 16, padding: 9, marginTop: 9 }, compactLean: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 10 }, swipeWhy: { marginTop: 4, color: C.muted, fontSize: 11, fontWeight: "700" }, miniMap: { height: 112, backgroundColor: "#F3EFE6", borderRadius: 11, overflow: "hidden", borderWidth: 1, borderColor: "#E6DCCB" }, miniDotLayer: { position: "absolute", inset: 0 }, miniAxis: { position: "absolute", zIndex: 3, fontSize: 8, letterSpacing: 1, fontWeight: "900" }, thisArticle: { position: "absolute", backgroundColor: "#FFFDFA", color: C.ink, fontSize: 9, fontWeight: "800", paddingHorizontal: 5, borderRadius: 6, zIndex: 4 }, leanTags: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 }, leanTag: { overflow: "hidden", borderRadius: 12, paddingHorizontal: 8, paddingVertical: 5, fontSize: 10.5, fontWeight: "900" }, explanation: { marginTop: 9, padding: 10, borderRadius: 12, color: "#403930", backgroundColor: "#F3EFE6", fontSize: 12, lineHeight: 17 }, explanationTitle: { color: "#9A3C37", fontWeight: "900" },
   actionRow: { flexDirection: "row", alignItems: "center", gap: 9, marginTop: 10, flexWrap: "wrap" }, readButton: { backgroundColor: C.ink, borderRadius: 16, paddingHorizontal: 15, paddingVertical: 10, alignSelf: "flex-start" }, readText: { color: "white", fontSize: 13, fontWeight: "900" }, domain: { color: "#D0C7BC", fontWeight: "600", fontSize: 10 }, moreButton: { borderWidth: 1, borderColor: "#E2D8C6", borderRadius: 16, paddingHorizontal: 10, paddingVertical: 8 }, moreText: { color: C.muted, fontSize: 10, fontWeight: "800" }, hint: { color: C.muted, fontSize: 10, fontWeight: "700" },
