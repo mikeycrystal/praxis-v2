@@ -122,8 +122,8 @@ async function tests() {
       `topic outlet bubble ${node.publisher} overlaps center topic circle`);
     assert(!((170 + 90) / 2 + 8 > Math.abs(node.x - 195) && (38 + 82) / 2 + 8 > Math.abs(node.y - (hubY + 56))),
       `topic outlet bubble ${node.publisher} overlaps center topic name`);
-    const d = node.x - 195, v = node.y - 224;
-    assert(!((node.leanX > 15 && d < 0) || (node.leanX < -15 && d > 0) || (node.leanY > 25 && v > 0) || (node.leanY < -25 && v < 0)),
+    const d = node.x - 195;
+    assert(!((node.leanX > 15 && d < 0) || (node.leanX < -15 && d > 0)),
       `topic outlet bubble ${node.publisher} was nudged across the middle line`);
   }
   console.log('PASS: story and topic data rules, cache/failure behavior, lean coordinates, deterministic placement, bubble separation, and center obstacle');

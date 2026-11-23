@@ -98,8 +98,8 @@ function AxisLabels({ width, height }: { width: number; height: number }) {
   return <View pointerEvents="none" style={[StyleSheet.absoluteFill, { width, height, zIndex: 20 }]}>
     <Text style={[styles.axisTag, { left: 6, top: height / 2 - 9, color: "#4F7CC9" }]}>LEFT</Text>
     <Text style={[styles.axisTag, { right: 6, top: height / 2 - 9, color: "#C9584F" }]}>RIGHT</Text>
-    <Text style={[styles.axisTag, { top: 10, alignSelf: "center", color: "#6F9A5C" }]}>HARD NEWS</Text>
-    <Text style={[styles.axisTag, { bottom: 8, alignSelf: "center", color: "#6F9A5C" }]}>OPINION</Text>
+    <Text style={[styles.axisTag, { top: 10, alignSelf: "center", color: "#6F9A5C" }]}>MORE HARD NEWS</Text>
+    <Text style={[styles.axisTag, { bottom: 8, alignSelf: "center", color: "#6F9A5C" }]}>MORE OPINION</Text>
   </View>;
 }
 

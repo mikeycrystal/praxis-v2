@@ -116,12 +116,22 @@ export function layoutTopicOutlets(articles: LeanArticle[], width: number, heigh
     }
   }
   // Selected outlets first (most partisan placed first); if one has no room on its own side, the next outlet that fits takes its slot.
+  // Spread (Ayuka 11/23): most articles rate as hard news, so raw y piled everything into the top half.
+  // x stays the real lean (left/right is the point); y becomes the order within each side,
+  // spread top to bottom (most hard news on top, most opinion at the bottom). No tethers: y is relative now.
+  const sideOf = (node: { leanX: number }) => (node.leanX > 15 ? "R" : node.leanX < -15 ? "L" : "C");
+  const spreadY = new Map<string, number>();
+  const yTop = 62, yBottom = Math.max(yTop + 1, height - 58);
+  for (const side of ["L", "C", "R"]) {
+    const group = [...selected.values()].filter((node) => sideOf(node) === side).sort((a, b) => b.leanY - a.leanY || rankNodes(a, b));
+    group.forEach((node, index) => spreadY.set(node.publisher, group.length === 1
+      ? Math.max(yTop, Math.min(yBottom, height / 2 - (node.leanY / 100) * height * 0.38))
+      : yTop + (index / (group.length - 1)) * (yBottom - yTop)));
+  }
   const toNode = (node: (typeof all)[number]) => ({
     ...node,
     x: width / 2 + (node.leanX / 100) * width * 0.42,
-    y: height / 2 - (node.leanY / 100) * height * 0.38,
-    homeX: width / 2 + (node.leanX / 100) * width * 0.42,
-    homeY: height / 2 - (node.leanY / 100) * height * 0.38,
+    y: spreadY.get(node.publisher) ?? height / 2 - (node.leanY / 100) * height * 0.38,
   });
   const nodes = [
     ...[...selected.values()].sort((a, b) => Math.abs(b.leanX) - Math.abs(a.leanX) || rankNodes(a, b)),
@@ -137,8 +147,8 @@ export function layoutTopicOutlets(articles: LeanArticle[], width: number, heigh
   const leftTag = { x: 34, y: height / 2, w: 60, h: 22 };
   const rightTag = { x: width - 34, y: height / 2, w: 64, h: 22 };
   // HARD NEWS / OPINION labels at the top and bottom of the middle line.
-  const topTag = { x: width / 2, y: 14, w: 84, h: 16 };
-  const bottomTag = { x: width / 2, y: height - 12, w: 72, h: 16 };
+  const topTag = { x: width / 2, y: 14, w: 112, h: 16 };
+  const bottomTag = { x: width / 2, y: height - 12, w: 100, h: 16 };
   const hitsHub = (rect: { x: number; y: number; w: number; h: number }) => collides(rect, hubCircle) || collides(rect, hubLabel) || collides(rect, leftTag) || collides(rect, rightTag) || collides(rect, topTag) || collides(rect, bottomTag);
   const collides = (a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }) =>
     Math.abs(a.x - b.x) < (a.w + b.w) / 2 + 8 && Math.abs(a.y - b.y) < (a.h + b.h) / 2 + 8;
@@ -148,12 +158,9 @@ export function layoutTopicOutlets(articles: LeanArticle[], width: number, heigh
   // A tile may be nudged to avoid overlap, but never across the middle line (Ayuka 11/23: Breitbart showed up on the left).
   // Left/right-leaning outlets stay on their side; near-center outlets stay in the middle band.
   const cx = width / 2;
-  const cy = height / 2;
-  const sideOK = (node: { leanX: number; leanY: number }, x: number, y: number) =>
+  const sideOK = (node: { leanX: number }, x: number, _y: number) =>
     (node.leanX > 15 ? x >= cx + 12 : node.leanX < -15 ? x <= cx - 12
-      : Math.abs(x - cx) <= width * 0.24 && (node.leanX < -5 ? x <= cx + 20 : node.leanX > 5 ? x >= cx - 20 : true))
-    // Same for hard news (top) vs opinion (bottom).
-    && (node.leanY > 25 ? y <= cy - 8 : node.leanY < -25 ? y >= cy + 8 : true);
+      : Math.abs(x - cx) <= width * 0.24 && (node.leanX < -5 ? x <= cx + 20 : node.leanX > 5 ? x >= cx - 20 : true));
   // Most partisan first, so the outlets that must sit at the edges get their spots before center ones fill them.
   for (const node of nodes) {
     if (placed.length >= 8) break;
