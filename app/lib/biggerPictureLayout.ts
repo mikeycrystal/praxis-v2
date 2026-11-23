@@ -68,6 +68,9 @@ export type TopicOutletNode = {
   leanX: number;
   leanY: number;
   count: number;
+  /** The article's exact rated spot; x/y may be nudged off it to avoid overlaps. */
+  homeX?: number;
+  homeY?: number;
 };
 
 /** Group topic results by outlet and place up to eight photo nodes without label collisions. */
@@ -116,10 +119,16 @@ export function layoutTopicOutlets(articles: LeanArticle[], width: number, heigh
     ...node,
     x: width / 2 + (node.leanX / 100) * width * 0.42,
     y: height / 2 - (node.leanY / 100) * height * 0.38,
+    homeX: width / 2 + (node.leanX / 100) * width * 0.42,
+    homeY: height / 2 - (node.leanY / 100) * height * 0.38,
   }));
   const bounds = { w: 90, h: 82 };
   // Hub = 68px icon circle with the name under it (circle centered at 0.43h - 14).
-  const center = { x: width / 2, y: height * 0.43 + 6, w: 200, h: 112 };
+  // Two obstacles instead of one big box: the hub circle, and its name label just under it, so bubbles can sit beside the circle.
+  const hubY = height * 0.43 - 14;
+  const hubCircle = { x: width / 2, y: hubY, w: 76, h: 76 };
+  const hubLabel = { x: width / 2, y: hubY + 56, w: 170, h: 38 };
+  const hitsHub = (rect: { x: number; y: number; w: number; h: number }) => collides(rect, hubCircle) || collides(rect, hubLabel);
   const collides = (a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }) =>
     Math.abs(a.x - b.x) < (a.w + b.w) / 2 + 8 && Math.abs(a.y - b.y) < (a.h + b.h) / 2 + 8;
   const placed: TopicOutletNode[] = [];
@@ -137,7 +146,7 @@ export function layoutTopicOutlets(articles: LeanArticle[], width: number, heigh
           y: Math.max(52, Math.min(maxY, origin.y + Math.sin(angle) * radius)),
         };
         const rect = { ...candidate, ...bounds };
-        if (collides(rect, center)) continue;
+        if (hitsHub(rect)) continue;
         if (placed.some((other) => collides(rect, { x: other.x, y: other.y, ...bounds }))) continue;
         found = candidate;
         break search;
@@ -149,7 +158,7 @@ export function layoutTopicOutlets(articles: LeanArticle[], width: number, heigh
       candidates.sort((a, b) => a.distance - b.distance);
       found = candidates.find((candidate) => {
         const rect = { x: candidate.x, y: candidate.y, ...bounds };
-        return !collides(rect, center) && placed.every((other) => !collides(rect, { x: other.x, y: other.y, ...bounds }));
+        return !hitsHub(rect) && placed.every((other) => !collides(rect, { x: other.x, y: other.y, ...bounds }));
       });
     }
     if (!found) continue;

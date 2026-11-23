@@ -78,15 +78,18 @@ function Squish({ onPress, style, children }: { onPress: () => void; style?: any
 function LeanGround({ width, height }: { width: number; height: number }) {
   const dots = useMemo(() => {
     const result = [];
-    for (let y = 8; y < height; y += 22) for (let x = 8; x < width; x += 22) result.push(<Circle key={`${x}-${y}`} cx={x} cy={y} r={1.1} fill="#C9BFB0" />);
+    for (let y = 8; y < height; y += 22) for (let x = 8; x < width; x += 22) result.push(<Circle key={`${x}-${y}`} cx={x} cy={y} r={1.25} fill="#B5A994" opacity={0.75} />);
     return result;
   }, [width, height]);
   return <View pointerEvents="none" style={StyleSheet.absoluteFill}>
     <Svg width={width} height={height}>
-      <Defs><LinearGradient id="topicGround" x1="0%" y1="0%" x2="100%" y2="0%"><Stop offset="0" stopColor="#DDE3EA" /><Stop offset="0.5" stopColor="#EFE9DF" /><Stop offset="1" stopColor="#F0DFD8" /></LinearGradient></Defs>
+      {/* Clearer lean ground (Ayuka 11/22): stronger left-blue / right-red, firmer center axes. */}
+      <Defs><LinearGradient id="topicGround" x1="0%" y1="0%" x2="100%" y2="0%"><Stop offset="0" stopColor="#CBD8EC" /><Stop offset="0.38" stopColor="#E6E6E6" /><Stop offset="0.5" stopColor="#F2EEE6" /><Stop offset="0.62" stopColor="#EDE3DC" /><Stop offset="1" stopColor="#EECDC6" /></LinearGradient>
+        <LinearGradient id="topicTop" x1="0%" y1="0%" x2="0%" y2="100%"><Stop offset="0" stopColor="#FFFFFF" stopOpacity="0.28" /><Stop offset="0.5" stopColor="#FFFFFF" stopOpacity="0" /><Stop offset="1" stopColor="#8A7A62" stopOpacity="0.06" /></LinearGradient></Defs>
       <Rect width={width} height={height} fill="url(#topicGround)" />
-      <Line x1={width / 2} y1={0} x2={width / 2} y2={height} stroke="#BFB3A1" strokeDasharray="5 5" />
-      <Line x1={0} y1={height / 2} x2={width} y2={height / 2} stroke="#BFB3A1" strokeDasharray="5 5" />{dots}
+      <Rect width={width} height={height} fill="url(#topicTop)" />{dots}
+      <Line x1={width / 2} y1={0} x2={width / 2} y2={height} stroke="#9C8E79" strokeWidth={1.3} strokeDasharray="6 4" />
+      <Line x1={0} y1={height / 2} x2={width} y2={height / 2} stroke="#9C8E79" strokeWidth={1.3} strokeDasharray="6 4" />
     </Svg>
   </View>;
 }
@@ -397,6 +400,11 @@ export function BiggerPictureGraph({ story, articleId, onClose }: { story: Bigge
     <Animated.View pointerEvents="none" entering={FadeIn.delay(reducedMotion ? 0 : 220).duration(200)} style={StyleSheet.absoluteFill}><Svg width={width} height={mapHeight}>
       {topicConnections.map((line) => <Line key={line.key} x1={line.x1} y1={line.y1} x2={line.x2} y2={line.y2} stroke={line.stroke} strokeWidth={line.width} />)}
       {allDots.map(({ item, x, y }) => <Circle key={item.article_id} cx={x} cy={y} r={3.2} fill={leanColor(articleCoordinates(item.x))} stroke="white" strokeWidth={1} opacity={0.72} />)}
+      {/* If a bubble had to be nudged off its rated spot to avoid overlap, a ring + thin tether marks the exact spot. */}
+      {topicNodes.filter((node) => node.homeX != null && node.homeY != null && Math.hypot(node.x - node.homeX!, node.y - 8 - node.homeY!) > 16).map((node) => <Fragment key={`home-${node.publisher}`}>
+        <Line x1={node.homeX!} y1={node.homeY!} x2={node.x} y2={node.y - 8} stroke={leanColor(node.leanX)} strokeWidth={1} strokeDasharray="2 3" opacity={0.75} />
+        <Circle cx={node.homeX!} cy={node.homeY!} r={4} fill="white" stroke={leanColor(node.leanX)} strokeWidth={2} />
+      </Fragment>)}
     </Svg></Animated.View>
     <View pointerEvents="none" style={[styles.hub, { left: cx - 100, top: hubY - 34 }]}>
       {topicLevel?.kind === "person"
