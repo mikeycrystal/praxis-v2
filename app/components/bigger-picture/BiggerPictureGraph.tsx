@@ -154,9 +154,9 @@ function MiniLeanMap({ article, otherArticles, width, height }: { article: Story
   </View>;
 }
 
-function LeanTags({ article }: { article: StoryArticle }) {
+function LeanTags({ article, inline = false }: { article: StoryArticle; inline?: boolean }) {
   const x = articleCoordinates(article.x), y = articleCoordinates(article.y);
-  return <View style={styles.leanTags}>
+  return <View style={[styles.leanTags, inline && { marginTop: 0, flexWrap: "nowrap" }]}>
     <Text style={[styles.leanTag, x > 25 ? { color: "#A63A45", backgroundColor: "#E96C782B" } : x < -25 ? { color: "#2F5AA8", backgroundColor: "#4F7CC92B" } : { color: "#6B645B", backgroundColor: "#B9AD9B33" }]}>↔ {x > 25 ? "Leans right" : x < -25 ? "Leans left" : "Center"}</Text>
     <Text style={[styles.leanTag, { color: "#9A6315", backgroundColor: "#F0B05733" }]}>↕ {y > 30 ? "Hard news" : y < -30 ? "Opinion" : "News + opinion"}</Text>
   </View>;
@@ -174,11 +174,14 @@ function ArticleMapCard({ article, otherArticles, compact = false }: { article: 
   </View>;
 }
 
+// Short card (Ayuka 11/23): title + photo + tags + Read; swipe up for summary, why, other articles.
+const SHEET_COLLAPSED = 236;
+
 export function BiggerPictureGraph({ story, articleId, onClose }: { story: BiggerPicture; articleId: string; onClose: () => void }) {
   const { applyQueryPreferences } = useNewsPreferences();
   const insets = useSafeAreaInsets();
   const { width, height } = Dimensions.get("window");
-  const mapHeight = Math.max(330, height - insets.top - 56 - 340);
+  const mapHeight = Math.max(330, height - insets.top - 64 - SHEET_COLLAPSED + 24);
   const [stack, setStack] = useState<Level[]>([]);
   const stackRef = useRef<Level[]>([]);
   const [expanded, setExpanded] = useState(false);
@@ -191,8 +194,8 @@ export function BiggerPictureGraph({ story, articleId, onClose }: { story: Bigge
   const [details, setDetails] = useState<Record<number, StoryArticle>>({});
   const current = stack.at(-1);
   const trailRef = useRef<ScrollView>(null);
-  const sheetHeight = useSharedValue(340);
-  const panStart = useSharedValue(340);
+  const sheetHeight = useSharedValue(SHEET_COLLAPSED);
+  const panStart = useSharedValue(SHEET_COLLAPSED);
   const mapScale = useSharedValue(1);
   const mapX = useSharedValue(0);
   const mapY = useSharedValue(0);
@@ -230,9 +233,9 @@ export function BiggerPictureGraph({ story, articleId, onClose }: { story: Bigge
     flightX.value = reducedMotion ? withTiming(width / 2 - 34, { duration }) : withSpring(width / 2 - 34, spring);
     flightY.value = reducedMotion ? withTiming(targetY, { duration }) : withSpring(targetY, spring);
   }, [flightX, flightY, flightScale, width, mapHeight, reducedMotion]);
-  const collapsed = useCallback(() => { sheetHeight.value = withSpring(340, { damping: 24, stiffness: 210 }); setExpanded(false); }, [sheetHeight]);
+  const collapsed = useCallback(() => { sheetHeight.value = withSpring(SHEET_COLLAPSED, { damping: 24, stiffness: 210 }); setExpanded(false); }, [sheetHeight]);
   const toggleSheet = useCallback(() => {
-    const next = expanded ? 340 : height * 0.72;
+    const next = expanded ? SHEET_COLLAPSED : height * 0.72;
     sheetHeight.value = withSpring(next, { damping: 24, stiffness: 210 });
     setExpanded(!expanded);
   }, [expanded, height, sheetHeight]);
@@ -240,7 +243,7 @@ export function BiggerPictureGraph({ story, articleId, onClose }: { story: Bigge
     sheetHeight.value = Math.max(160, Math.min(height * 0.72, panStart.value - event.translationY));
   }).onEnd((event) => {
     const open = event.velocityY < -350 || sheetHeight.value > height * 0.5;
-    sheetHeight.value = withSpring(open ? height * 0.72 : 340, { damping: 24, stiffness: 210, velocity: -event.velocityY });
+    sheetHeight.value = withSpring(open ? height * 0.72 : SHEET_COLLAPSED, { damping: 24, stiffness: 210, velocity: -event.velocityY });
     runOnJS(setExpanded)(open);
   }), [height, panStart, sheetHeight]);
   const rootArticle = useMemo(() => details[Number(articleId)] ?? story.articles.find((item) => String(item.article_id) === articleId) ?? story.articles[0], [details, articleId, story.articles]);
@@ -251,7 +254,7 @@ export function BiggerPictureGraph({ story, articleId, onClose }: { story: Bigge
     stackRef.current = next;
     setStack(next);
     setExpanded(false);
-    sheetHeight.value = withTiming(340, { duration: 180 });
+    sheetHeight.value = withTiming(SHEET_COLLAPSED, { duration: 180 });
     mapScale.value = withTiming(1, { duration: 250, easing: Easing.inOut(Easing.cubic) });
     mapX.value = withTiming(0, { duration: 250 }); mapY.value = withTiming(0, { duration: 250 });
   }, [sheetHeight, mapScale, mapX, mapY]);
@@ -440,10 +443,13 @@ export function BiggerPictureGraph({ story, articleId, onClose }: { story: Bigge
   return <View style={[styles.root, { paddingTop: insets.top }]}>
     <View style={styles.header}>
       <TouchableOpacity onPress={back} hitSlop={12} style={styles.icon}><Text style={styles.backGlyph}>‹</Text></TouchableOpacity>
-      <ScrollView ref={trailRef} horizontal showsHorizontalScrollIndicator={false} style={styles.trail} contentContainerStyle={{ alignItems: "center" }} onContentSizeChange={(contentWidth) => { trailRef.current?.scrollTo({ x: contentWidth, animated: !reducedMotion }); }}>
-        <Text onPress={() => popTo(0)} style={[styles.crumb, !current && styles.crumbActive]}>Story</Text>
-        {stack.map((level, index) => <Fragment key={`${level.kind}-${index}`}><Text style={styles.separator}> › </Text><Text numberOfLines={1} onPress={() => popTo(index + 1)} style={[styles.crumb, index === stack.length - 1 && styles.crumbActive]}>{level.label}</Text></Fragment>)}
-      </ScrollView>
+      <View style={styles.trail}>
+        <Text numberOfLines={1} style={styles.exploreTitle}>Explore <Text style={styles.exploreHint}>· {topicLevel ? "tap an outlet to read it" : sameLevel ? "tap an outlet to compare" : "tap a topic or person"}</Text></Text>
+        <ScrollView ref={trailRef} horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={{ alignItems: "center" }} onContentSizeChange={(contentWidth) => { trailRef.current?.scrollTo({ x: contentWidth, animated: !reducedMotion }); }}>
+          <Text onPress={() => popTo(0)} style={[styles.crumb, !current && styles.crumbActive]}>This story</Text>
+          {stack.map((level, index) => <Fragment key={`${level.kind}-${index}`}><Text style={styles.separator}> › </Text><Text numberOfLines={1} onPress={() => popTo(index + 1)} style={[styles.crumb, index === stack.length - 1 && styles.crumbActive]}>{level.label}</Text></Fragment>)}
+        </ScrollView>
+      </View>
       <TouchableOpacity onPress={close} hitSlop={12} style={styles.icon}><Text style={styles.closeGlyph}>×</Text></TouchableOpacity>
     </View>
     <View style={[styles.map, { height: mapHeight }]}>
@@ -463,8 +469,9 @@ export function BiggerPictureGraph({ story, articleId, onClose }: { story: Bigge
         <Text style={[styles.kicker, topicLevel && { color: C.amber }]}>{topicLevel ? `${topicArticles.length} ARTICLES FROM ${topicOutletCount} OUTLETS · PLACED BY LEAN` : sameLevel ? "SAME STORY · LEAN MAP" : `${currentArticle?.publisher?.toUpperCase() ?? "STORY"} · ${age(currentArticle?.ts_pub).toUpperCase()}${articleLevel?.reachedFrom && isNewestOfGroup ? ` · NEWEST OF ${articleLevel.reachedFrom.count}` : ""}`}</Text>
         {topicLevel ? <>
           <Text style={styles.sheetTitle}>{topicLevel.label}</Text>
-          {!!topicLevel.description && <Text style={styles.summary}>{topicLevel.description}</Text>}
+          {!!topicLevel.description && <Text numberOfLines={expanded ? undefined : 2} style={styles.summary}>{topicLevel.description}</Text>}
           <TouchableOpacity onPress={addTopic} style={[styles.addButton, added && { backgroundColor: C.green }]}><Text style={styles.addText}>{added ? "Added ✓" : "+ Add to my feed"}</Text></TouchableOpacity>
+          {!expanded ? <TouchableOpacity onPress={toggleSheet}><Text style={styles.swipeMore}>↑ Where coverage leans, all {topicArticles.length} articles</Text></TouchableOpacity> : null}
           {expanded ? <>
             <Text style={styles.sectionTitle}>WHERE THE COVERAGE LEANS</Text>
             <View style={styles.leanBar}><View style={{ flex: leanCounts.left, backgroundColor: "#4F7CC9" }} /><View style={{ flex: leanCounts.center, backgroundColor: "#B9AD9B" }} /><View style={{ flex: leanCounts.right, backgroundColor: "#C9584F" }} /></View>
@@ -474,17 +481,15 @@ export function BiggerPictureGraph({ story, articleId, onClose }: { story: Bigge
           </> : null}
         </> : currentArticle ? <>
           <View style={styles.articleHeading}><View style={{ flex: 1 }}><Text style={[styles.sheetTitle, !expanded && { fontSize: 16, lineHeight: 19 }]} numberOfLines={!expanded ? 3 : undefined}>{currentArticle.title}</Text></View><Image source={currentArticle.image_url ? { uri: currentArticle.image_url } : undefined} transition={200} cachePolicy="memory-disk" contentFit="cover" style={styles.headingThumb} /></View>
-          {!expanded ? <>
-            {!!currentArticle.meta?.summary && <Text numberOfLines={3} style={styles.summary}><Text style={styles.summaryLabel}>SUMMARY  </Text>{currentArticle.meta.summary}</Text>}
-            <ArticleMapCard article={currentArticle} otherArticles={articleGroup} compact />
-          </> : <>
-            <Text style={styles.summary}>{currentArticle.meta?.summary ?? ""}</Text>
+          {!expanded ? null : <>
+            {!!currentArticle.meta?.summary && <Text style={styles.summary}><Text style={styles.summaryLabel}>SUMMARY  </Text>{currentArticle.meta.summary}</Text>}
             <ArticleMapCard article={currentArticle} otherArticles={articleGroup} />
             {!!currentArticle.meta?.x_explanation && <Text style={styles.explanation}><Text style={styles.explanationTitle}>↔ {articleCoordinates(currentArticle.x) > 25 ? "Leans right" : articleCoordinates(currentArticle.x) < -25 ? "Leans left" : "Center"}. </Text>{currentArticle.meta.x_explanation}</Text>}
             {!!currentArticle.meta?.y_explanation && <Text style={styles.explanation}><Text style={styles.explanationTitle}>↕ {articleCoordinates(currentArticle.y) > 30 ? "Hard news" : articleCoordinates(currentArticle.y) < -30 ? "Opinion" : "News + opinion"}. </Text>{currentArticle.meta.y_explanation}</Text>}
             {articleGroup.length > 1 ? <><Text style={styles.sectionTitle}>MORE FROM {outletDisplayName(currentArticle.publisher ?? "OUTLET").toUpperCase()}</Text>{articleGroup.filter((item) => item.article_id !== currentArticle.article_id).map((item) => <ArticleRow key={item.article_id} article={item} onPress={() => void enterArticle(item)} />)}</> : null}
           </>}
-          <View style={styles.actionRow}><TouchableOpacity onPress={() => openArticle(currentArticle)} style={styles.readButton}><Text style={styles.readText}>Read article ›</Text></TouchableOpacity>{articleLevel?.reachedFrom && articleLevel.reachedFrom.count > 1 ? <TouchableOpacity onPress={toggleSheet} style={styles.moreButton}><Text style={styles.moreText}>↑ {articleLevel.reachedFrom.count - 1} more from {outletDisplayName(articleLevel.reachedFrom.outlet)}</Text></TouchableOpacity> : null}</View>
+          {!expanded ? <View style={styles.actionRow}><TouchableOpacity onPress={() => openArticle(currentArticle)} style={styles.readButton}><Text style={styles.readText}>Read article ›</Text></TouchableOpacity><LeanTags article={currentArticle} inline /></View> : null}
+          {!expanded ? <TouchableOpacity onPress={toggleSheet}><Text style={styles.swipeMore}>↑ Summary, why it's placed here{articleLevel?.reachedFrom && articleLevel.reachedFrom.count > 1 ? `, ${articleLevel.reachedFrom.count - 1} more from ${outletDisplayName(articleLevel.reachedFrom.outlet)}` : ", more coverage"}</Text></TouchableOpacity> : null}
         </> : <>
           <Text style={styles.sheetTitle}>Same story coverage</Text>
           {expanded ? (sameLevel?.graph.articles ?? []).map((item) => <ArticleRow key={item.article_id} article={item} onPress={() => openArticle(item)} />) : null}
@@ -505,9 +510,9 @@ function ArticleRow({ article, onPress }: { article: StoryArticle; onPress: () =
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: C.bg }, map: { position: "relative", overflow: "hidden" },
-  header: { height: 56, flexDirection: "row", alignItems: "center", paddingHorizontal: 12, gap: 8, zIndex: 30, elevation: 30, backgroundColor: C.bg },
+  header: { height: 64, flexDirection: "row", alignItems: "center", paddingHorizontal: 12, gap: 8, zIndex: 30, elevation: 30, backgroundColor: C.bg },
   icon: { width: 40, height: 40, borderRadius: 13, backgroundColor: "#FFFDFA", borderWidth: 1, borderColor: "#E2D8C6", alignItems: "center", justifyContent: "center", zIndex: 31, elevation: 31 },
-  backGlyph: { fontSize: 29, lineHeight: 32, marginTop: -5, color: C.ink }, closeGlyph: { fontSize: 25, color: C.ink }, trail: { flex: 1, height: 40, backgroundColor: "#ECE5D8", borderRadius: 12, paddingHorizontal: 10 }, crumb: { fontSize: 11, color: "#7A7066", fontWeight: "700", maxWidth: 110 }, crumbActive: { color: C.ink, fontWeight: "900" }, separator: { color: "#A49A8D", fontSize: 12 },
+  backGlyph: { fontSize: 29, lineHeight: 32, marginTop: -5, color: C.ink }, closeGlyph: { fontSize: 25, color: C.ink }, trail: { flex: 1, height: 48, backgroundColor: "#ECE5D8", borderRadius: 12, paddingHorizontal: 11, justifyContent: "center", gap: 2 }, exploreTitle: { color: C.ink, fontSize: 14, fontWeight: "900" }, exploreHint: { color: "#8A7F72", fontSize: 11, fontWeight: "600" }, crumb: { fontSize: 11, color: "#7A7066", fontWeight: "700", maxWidth: 110 }, crumbActive: { color: C.ink, fontWeight: "900" }, separator: { color: "#A49A8D", fontSize: 12 },
   centerArticle: { position: "absolute", width: 114, height: 126, left: "50%", top: "44%", marginLeft: -57, marginTop: -54, alignItems: "center", zIndex: 8 }, centerHalo: { width: 96, height: 96, borderRadius: 48, backgroundColor: "rgba(141,174,115,.22)", alignItems: "center", justifyContent: "center" }, centerRing: { width: 84, height: 84, borderRadius: 42, borderWidth: 4, borderColor: C.green, padding: 3, backgroundColor: "white" }, centerPhoto: { width: "100%", height: "100%", borderRadius: 40 }, centerLabel: { marginTop: 4, color: "white", backgroundColor: C.ink, overflow: "hidden", borderRadius: 10, paddingHorizontal: 9, paddingVertical: 4, fontSize: 12, fontWeight: "800" },
   personBubble: { position: "absolute", width: 78, alignItems: "center", zIndex: 4 }, personCircle: { width: 58, height: 58, borderRadius: 29, borderWidth: 3, borderColor: C.green, backgroundColor: "#fff", alignItems: "center", justifyContent: "center" }, initials: { color: "#527044", fontSize: 17, fontWeight: "900" }, personName: { marginTop: 3, color: C.ink, backgroundColor: "rgba(255,253,250,.92)", borderRadius: 7, paddingHorizontal: 5, fontSize: 11, fontWeight: "800", maxWidth: 86 },
   topicBubble: { position: "absolute", width: 124, alignItems: "center", zIndex: 5 }, topicCircle: { width: 52, height: 52, borderRadius: 26, borderWidth: 2, borderColor: "#F0C98A", backgroundColor: "#FFF4E3", alignItems: "center", justifyContent: "center" }, topicHash: { color: C.amber, fontSize: 22, fontWeight: "900" }, topicName: { marginTop: 3, color: C.ink, backgroundColor: "rgba(255,253,250,.92)", borderRadius: 7, paddingHorizontal: 5, fontSize: 10.5, lineHeight: 13, fontWeight: "800", textAlign: "center", maxWidth: 124 },
@@ -515,7 +520,7 @@ const styles = StyleSheet.create({
   axisTag: { position: "absolute", fontSize: 8.5, fontWeight: "700", letterSpacing: 1.4, zIndex: 20, opacity: 0.75, paddingHorizontal: 4 }, hub: { position: "absolute", width: 200, alignItems: "center", zIndex: 7 }, hubCircle: { width: 68, height: 68, borderRadius: 34, alignItems: "center", justifyContent: "center" }, hubTopic: { backgroundColor: "#FFF4E3", borderWidth: 2, borderColor: "#F0C98A" }, hubPerson: { backgroundColor: "#fff", borderWidth: 3, borderColor: C.green }, hubInitials: { color: "#527044", fontSize: 20, fontWeight: "900" }, hubName: { marginTop: 5, color: "#4A3B22", fontWeight: "800", fontSize: 13.5, lineHeight: 17, textAlign: "center", backgroundColor: "rgba(255,253,250,.94)", borderRadius: 9, paddingHorizontal: 8, paddingVertical: 2, overflow: "hidden" },
   topicCenter: { position: "absolute", width: 200, alignItems: "center", paddingVertical: 8, paddingHorizontal: 14, borderRadius: 24, backgroundColor: "#FFF7EA", borderWidth: 2, borderColor: "#E9A24A", zIndex: 7 }, topicCenterText: { color: "#4A3B22", fontWeight: "900", fontSize: 14, textAlign: "center" }, photoNode: { position: "absolute", width: 90, height: 95, alignItems: "center", zIndex: 5 }, countBadge: { position: "absolute", right: -9, top: -7, borderRadius: 10, paddingHorizontal: 5, color: "white", borderWidth: 2, borderColor: C.bg, overflow: "hidden", fontSize: 10, fontWeight: "900" }, bubbleLabel: { marginTop: 4, paddingHorizontal: 2, color: "#3B342B", maxWidth: 92, fontSize: 10, fontWeight: "700", textAlign: "center", textShadowColor: "rgba(255,253,248,.95)", textShadowRadius: 4, textShadowOffset: { width: 0, height: 0 } }, extraDot: { position: "absolute", width: 7, height: 7, borderRadius: 4, borderWidth: 1, borderColor: "white", zIndex: 8 },
   sheet: { position: "absolute", bottom: 0, left: 0, right: 0, backgroundColor: C.cream, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 3, elevation: 12, shadowColor: "#382F24", shadowOpacity: .14, shadowRadius: 10, zIndex: 20 }, grabArea: { height: 30, alignItems: "center", justifyContent: "center" }, grabber: { width: 42, height: 5, borderRadius: 4, backgroundColor: "#DED4C4" }, kicker: { color: C.muted, fontFamily: "Georgia", fontSize: 10, letterSpacing: 1.1, fontWeight: "800", marginBottom: 5 }, sheetTitle: { color: C.ink, fontSize: 18, lineHeight: 23, fontWeight: "900", marginBottom: 7 }, summary: { color: "#403930", fontSize: 13, lineHeight: 18, marginTop: 4 }, summaryLabel: { color: "#6F9A57", fontSize: 10, fontWeight: "900", letterSpacing: .8 }, articleHeading: { flexDirection: "row", gap: 10, alignItems: "flex-start" }, headingThumb: { width: 62, height: 62, borderRadius: 12, backgroundColor: "#EAE3D8" },
-  leanCard: { borderWidth: 1, borderColor: "#ECE3D3", backgroundColor: "#FBF8F1", borderRadius: 16, padding: 9, marginTop: 9 }, compactLean: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 10 }, swipeWhy: { marginTop: 4, color: C.muted, fontSize: 11, fontWeight: "700" }, miniMap: { height: 112, backgroundColor: "#F3EFE6", borderRadius: 11, overflow: "hidden", borderWidth: 1, borderColor: "#E6DCCB" }, miniDotLayer: { position: "absolute", inset: 0 }, miniAxis: { position: "absolute", zIndex: 3, fontSize: 8, letterSpacing: 1, fontWeight: "900" }, thisArticle: { position: "absolute", backgroundColor: "#FFFDFA", color: C.ink, fontSize: 9, fontWeight: "800", paddingHorizontal: 5, borderRadius: 6, zIndex: 4 }, leanTags: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 }, leanTag: { overflow: "hidden", borderRadius: 12, paddingHorizontal: 8, paddingVertical: 5, fontSize: 10.5, fontWeight: "900" }, explanation: { marginTop: 9, padding: 10, borderRadius: 12, color: "#403930", backgroundColor: "#F3EFE6", fontSize: 12, lineHeight: 17 }, explanationTitle: { color: "#9A3C37", fontWeight: "900" },
+  leanCard: { borderWidth: 1, borderColor: "#ECE3D3", backgroundColor: "#FBF8F1", borderRadius: 16, padding: 9, marginTop: 9 }, compactLean: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 10 }, swipeMore: { marginTop: 9, color: C.muted, fontSize: 11, fontWeight: "700" }, swipeWhy: { marginTop: 4, color: C.muted, fontSize: 11, fontWeight: "700" }, miniMap: { height: 112, backgroundColor: "#F3EFE6", borderRadius: 11, overflow: "hidden", borderWidth: 1, borderColor: "#E6DCCB" }, miniDotLayer: { position: "absolute", inset: 0 }, miniAxis: { position: "absolute", zIndex: 3, fontSize: 8, letterSpacing: 1, fontWeight: "900" }, thisArticle: { position: "absolute", backgroundColor: "#FFFDFA", color: C.ink, fontSize: 9, fontWeight: "800", paddingHorizontal: 5, borderRadius: 6, zIndex: 4 }, leanTags: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 }, leanTag: { overflow: "hidden", borderRadius: 12, paddingHorizontal: 8, paddingVertical: 5, fontSize: 10.5, fontWeight: "900" }, explanation: { marginTop: 9, padding: 10, borderRadius: 12, color: "#403930", backgroundColor: "#F3EFE6", fontSize: 12, lineHeight: 17 }, explanationTitle: { color: "#9A3C37", fontWeight: "900" },
   actionRow: { flexDirection: "row", alignItems: "center", gap: 9, marginTop: 10, flexWrap: "wrap" }, readButton: { backgroundColor: C.ink, borderRadius: 16, paddingHorizontal: 15, paddingVertical: 10, alignSelf: "flex-start" }, readText: { color: "white", fontSize: 13, fontWeight: "900" }, domain: { color: "#D0C7BC", fontWeight: "600", fontSize: 10 }, moreButton: { borderWidth: 1, borderColor: "#E2D8C6", borderRadius: 16, paddingHorizontal: 10, paddingVertical: 8 }, moreText: { color: C.muted, fontSize: 10, fontWeight: "800" }, hint: { color: C.muted, fontSize: 10, fontWeight: "700" },
   addButton: { backgroundColor: C.amber, borderRadius: 17, paddingVertical: 10, paddingHorizontal: 14, alignSelf: "flex-start", marginTop: 10 }, addText: { color: "white", fontWeight: "900", fontSize: 13 }, sectionTitle: { color: "#9A8F80", fontSize: 10, fontWeight: "900", letterSpacing: 1.2, marginTop: 16, marginBottom: 8 }, leanBar: { height: 10, borderRadius: 5, overflow: "hidden", flexDirection: "row", gap: 2 }, barLabels: { color: C.muted, fontSize: 9, fontWeight: "800", marginTop: 5 }, outletChips: { flexDirection: "row", flexWrap: "wrap", gap: 6 }, outletChip: { borderWidth: 1, borderColor: "#E2D8C6", backgroundColor: "#F3EEE4", color: C.ink, borderRadius: 16, paddingHorizontal: 9, paddingVertical: 6, fontSize: 11, fontWeight: "800" }, articleRow: { flexDirection: "row", alignItems: "center", gap: 9, paddingVertical: 7, borderBottomWidth: 1, borderBottomColor: "#F1EBE0" }, rowThumb: { width: 42, height: 42, borderRadius: 9, backgroundColor: "#EAE3D8" }, rowTitle: { color: C.ink, fontSize: 12, lineHeight: 15, fontWeight: "800" }, rowMeta: { color: C.muted, fontSize: 10, marginTop: 3, fontWeight: "700" }, pinned: { position: "absolute", bottom: 0, left: 0, right: 0, paddingHorizontal: 20, paddingVertical: 12, backgroundColor: C.cream, borderTopWidth: 1, borderColor: "#F1EBE0" }, flight: { position: "absolute", width: 68, height: 68, borderRadius: 34, borderWidth: 3, borderColor: "white", zIndex: 19, overflow: "hidden" }, dim: { ...StyleSheet.absoluteFillObject, backgroundColor: "transparent", zIndex: 15 }, toast: { position: "absolute", bottom: 20, left: 20, backgroundColor: C.ink, color: "white", padding: 10, borderRadius: 10, zIndex: 18 },
 });
