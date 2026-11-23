@@ -174,6 +174,34 @@ function ArticleMapCard({ article, otherArticles, compact = false }: { article: 
   </View>;
 }
 
+const leanWord = (x: number) => x > 25 ? "Leans right" : x < -25 ? "Leans left" : "Center";
+const typeWord = (y: number) => y > 30 ? "Hard news" : y < -30 ? "Opinion" : "News + opinion";
+const firstSentence = (text: string) => { const m = text.match(/^.*?[.!?](\s|$)/); return (m ? m[0] : text).trim(); };
+
+// Editorial sheet (Ayuka picked A + C sliders 11/23).
+function SourceMeta({ article, big = false }: { article: StoryArticle; big?: boolean }) {
+  const logo = getSourceLogo(article.publisher ?? "");
+  return <View style={styles.srcMeta}>
+    {logo ? <Image source={logo} contentFit="contain" style={styles.srcLogo} /> : null}
+    <Text numberOfLines={1} style={[styles.srcText, big && { fontSize: 13 }]}><Text style={styles.srcName}>{outletDisplayName(article.publisher ?? "Source")}</Text>{age(article.ts_pub) ? `  ·  ${age(article.ts_pub)}` : ""}</Text>
+  </View>;
+}
+
+function LeanSlider({ value, left, right, label, colors, knob }: { value: number; left: string; right: string; label: string; colors: [string, string, string]; knob: string }) {
+  const pct = Math.max(4, Math.min(96, (value + 100) / 2));
+  const id = `ls${left}${right}`.replace(/\W/g, "");
+  return <View style={{ marginTop: 16 }}>
+    <View style={{ height: 16, justifyContent: "center" }}>
+      <Svg width="100%" height={6} style={{ borderRadius: 3, overflow: "hidden" }}>
+        <Defs><LinearGradient id={id} x1="0%" y1="0%" x2="100%" y2="0%"><Stop offset="0" stopColor={colors[0]} /><Stop offset="0.5" stopColor={colors[1]} /><Stop offset="1" stopColor={colors[2]} /></LinearGradient></Defs>
+        <Rect width="100%" height={6} rx={3} fill={`url(#${id})`} />
+      </Svg>
+      <View style={[styles.sliderKnob, { left: `${pct}%`, backgroundColor: knob }]} />
+    </View>
+    <View style={styles.sliderLabels}><Text style={styles.sliderEnd}>{left}</Text><Text style={styles.sliderMid}>{label}</Text><Text style={styles.sliderEnd}>{right}</Text></View>
+  </View>;
+}
+
 // Short card (Ayuka 11/23): title + photo + tags + Read; swipe up for summary, why, other articles.
 const SHEET_COLLAPSED = 236;
 
@@ -466,7 +494,7 @@ export function BiggerPictureGraph({ story, articleId, onClose }: { story: Bigge
       <GestureDetector gesture={pan}><TouchableOpacity onPress={toggleSheet} style={styles.grabArea}><View style={styles.grabber} /></TouchableOpacity></GestureDetector>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 95 }} showsVerticalScrollIndicator={false}>
         <Animated.View key={topicLevel ? `t:${topicLevel.kind}:${topicLevel.label}` : sameLevel ? "same" : `a:${currentArticle?.article_id ?? "root"}`} entering={reducedMotion ? FadeIn.duration(110) : riseIn}>
-        <Text style={[styles.kicker, topicLevel && { color: C.amber }]}>{topicLevel ? `${topicArticles.length} ARTICLES FROM ${topicOutletCount} OUTLETS · PLACED BY LEAN` : sameLevel ? "SAME STORY · LEAN MAP" : `${currentArticle?.publisher?.toUpperCase() ?? "STORY"} · ${age(currentArticle?.ts_pub).toUpperCase()}${articleLevel?.reachedFrom && isNewestOfGroup ? ` · NEWEST OF ${articleLevel.reachedFrom.count}` : ""}`}</Text>
+        {topicLevel || sameLevel || !currentArticle ? <Text style={[styles.kicker, topicLevel && { color: C.amber }]}>{topicLevel ? `${topicArticles.length} ARTICLES FROM ${topicOutletCount} OUTLETS · PLACED BY LEAN` : sameLevel ? "SAME STORY · LEAN MAP" : `${currentArticle?.publisher?.toUpperCase() ?? "STORY"} · ${age(currentArticle?.ts_pub).toUpperCase()}${articleLevel?.reachedFrom && isNewestOfGroup ? ` · NEWEST OF ${articleLevel.reachedFrom.count}` : ""}`}</Text> : null}
         {topicLevel ? <>
           <Text style={styles.sheetTitle}>{topicLevel.label}</Text>
           {!!topicLevel.description && <Text numberOfLines={expanded ? undefined : 2} style={styles.summary}>{topicLevel.description}</Text>}
@@ -480,23 +508,41 @@ export function BiggerPictureGraph({ story, articleId, onClose }: { story: Bigge
             <Text style={styles.sectionTitle}>LATEST</Text>{topicArticles.slice(0, 30).map((item) => <ArticleRow key={item.article_id} article={details[item.article_id] ?? item} onPress={() => void enterArticle(item)} />)}
           </> : null}
         </> : currentArticle ? <>
-          <View style={styles.articleHeading}><View style={{ flex: 1 }}><Text style={[styles.sheetTitle, !expanded && { fontSize: 16, lineHeight: 19 }]} numberOfLines={!expanded ? 3 : undefined}>{currentArticle.title}</Text></View><Image source={currentArticle.image_url ? { uri: currentArticle.image_url } : undefined} transition={200} cachePolicy="memory-disk" contentFit="cover" style={styles.headingThumb} /></View>
-          {!expanded ? null : <>
-            {!!currentArticle.meta?.summary && <Text style={styles.summary}><Text style={styles.summaryLabel}>SUMMARY  </Text>{currentArticle.meta.summary}</Text>}
-            <ArticleMapCard article={currentArticle} otherArticles={articleGroup} />
-            {!!currentArticle.meta?.x_explanation && <Text style={styles.explanation}><Text style={styles.explanationTitle}>↔ {articleCoordinates(currentArticle.x) > 25 ? "Leans right" : articleCoordinates(currentArticle.x) < -25 ? "Leans left" : "Center"}. </Text>{currentArticle.meta.x_explanation}</Text>}
-            {!!currentArticle.meta?.y_explanation && <Text style={styles.explanation}><Text style={styles.explanationTitle}>↕ {articleCoordinates(currentArticle.y) > 30 ? "Hard news" : articleCoordinates(currentArticle.y) < -30 ? "Opinion" : "News + opinion"}. </Text>{currentArticle.meta.y_explanation}</Text>}
-            {articleGroup.length > 1 ? <><Text style={styles.sectionTitle}>MORE FROM {outletDisplayName(currentArticle.publisher ?? "OUTLET").toUpperCase()}</Text>{articleGroup.filter((item) => item.article_id !== currentArticle.article_id).map((item) => <ArticleRow key={item.article_id} article={item} onPress={() => void enterArticle(item)} />)}</> : null}
+          {expanded && currentArticle.image_url ? <Image source={{ uri: currentArticle.image_url }} transition={200} cachePolicy="memory-disk" contentFit="cover" style={styles.edHero} /> : null}
+          <SourceMeta article={currentArticle} big={expanded} />
+          <Text style={[styles.edTitle, expanded && styles.edTitleBig]} numberOfLines={!expanded ? 3 : undefined}>{currentArticle.title}</Text>
+          {!expanded ? <>
+            <View style={styles.edRow}>
+              <View style={[styles.edDot, { backgroundColor: leanColor(articleCoordinates(currentArticle.x)) }]} />
+              <Text style={styles.edRowText}>{leanWord(articleCoordinates(currentArticle.x))}<Text style={styles.edSep}>  ·  </Text>{typeWord(articleCoordinates(currentArticle.y))}</Text>
+              <View style={{ flex: 1 }} />
+              <TouchableOpacity onPress={() => openArticle(currentArticle)} style={styles.edRead}><Text style={styles.edReadText}>Read ›</Text></TouchableOpacity>
+            </View>
+            <TouchableOpacity onPress={toggleSheet}><Text style={styles.edHint}>Swipe up for summary and why it's placed here{articleLevel?.reachedFrom && articleLevel.reachedFrom.count > 1 ? `, ${articleLevel.reachedFrom.count - 1} more from ${outletDisplayName(articleLevel.reachedFrom.outlet)}` : ""}</Text></TouchableOpacity>
+          </> : <>
+            {!!currentArticle.meta?.summary && <Text style={styles.edBody}>{currentArticle.meta.summary}</Text>}
+            {currentArticle.x != null || currentArticle.y != null ? <>
+              <Text style={styles.edH}>Why it's placed here</Text>
+              {currentArticle.x != null ? <>
+                <LeanSlider value={articleCoordinates(currentArticle.x)} left="Left" right="Right" label={leanWord(articleCoordinates(currentArticle.x))} colors={["#4F7CC9", "#D9D2C6", "#C9584F"]} knob={leanColor(articleCoordinates(currentArticle.x))} />
+                {!!currentArticle.meta?.x_explanation && <Text style={styles.edExp}>{currentArticle.meta.x_explanation}</Text>}
+              </> : null}
+              {currentArticle.y != null ? <>
+                <LeanSlider value={-articleCoordinates(currentArticle.y)} left="Hard news" right="Opinion" label={typeWord(articleCoordinates(currentArticle.y))} colors={["#6F9A5C", "#D9D2C6", "#C9A36A"]} knob="#6F9A5C" />
+                {!!currentArticle.meta?.y_explanation && <Text style={styles.edExp}>{currentArticle.meta.y_explanation}</Text>}
+              </> : null}
+              <Text style={styles.edH}>Where it sits</Text>
+              <View style={{ marginTop: 10 }}><MiniLeanMap article={currentArticle} otherArticles={articleGroup} width={Math.round(Math.min(width, 600) - 40)} height={150} /></View>
+            </> : null}
+            {articleGroup.length > 1 ? <><Text style={styles.edH}>More from {outletDisplayName(currentArticle.publisher ?? "this outlet")}</Text>{articleGroup.filter((item) => item.article_id !== currentArticle.article_id).map((item) => <ArticleRow key={item.article_id} article={item} onPress={() => void enterArticle(item)} />)}</> : null}
           </>}
-          {!expanded ? <View style={styles.actionRow}><TouchableOpacity onPress={() => openArticle(currentArticle)} style={styles.readButton}><Text style={styles.readText}>Read article ›</Text></TouchableOpacity><LeanTags article={currentArticle} inline /></View> : null}
-          {!expanded ? <TouchableOpacity onPress={toggleSheet}><Text style={styles.swipeMore}>↑ Summary, why it's placed here{articleLevel?.reachedFrom && articleLevel.reachedFrom.count > 1 ? `, ${articleLevel.reachedFrom.count - 1} more from ${outletDisplayName(articleLevel.reachedFrom.outlet)}` : ", more coverage"}</Text></TouchableOpacity> : null}
         </> : <>
           <Text style={styles.sheetTitle}>Same story coverage</Text>
           {expanded ? (sameLevel?.graph.articles ?? []).map((item) => <ArticleRow key={item.article_id} article={item} onPress={() => openArticle(item)} />) : null}
         </>}
         </Animated.View>
       </ScrollView>
-      {expanded && currentArticle && !topicLevel && !sameLevel ? <View style={styles.pinned}><TouchableOpacity onPress={() => openArticle(currentArticle)} style={styles.readButton}><Text style={styles.readText}>Read article › <Text style={styles.domain}>{currentArticle.publisher ?? ""}</Text></Text></TouchableOpacity></View> : null}
+      {expanded && currentArticle && !topicLevel && !sameLevel ? <View style={styles.pinned}><TouchableOpacity onPress={() => openArticle(currentArticle)} style={styles.edBtn}><Text style={styles.edBtnText}>Read on {outletDisplayName(currentArticle.publisher ?? "the site")}</Text></TouchableOpacity></View> : null}
     </Animated.View>
   </View>;
 }
@@ -504,7 +550,7 @@ export function BiggerPictureGraph({ story, articleId, onClose }: { story: Bigge
 function ArticleRow({ article, onPress }: { article: StoryArticle; onPress: () => void }) {
   return <TouchableOpacity style={styles.articleRow} onPress={onPress}>
     <Image source={article.image_url ? { uri: article.image_url } : undefined} cachePolicy="memory-disk" contentFit="cover" style={styles.rowThumb} />
-    <View style={{ flex: 1 }}><Text numberOfLines={2} style={styles.rowTitle}>{article.title}</Text><Text style={styles.rowMeta}>{outletDisplayName(article.publisher ?? "Source")} · {age(article.ts_pub)} · Read ›</Text></View>
+    <View style={{ flex: 1 }}><Text numberOfLines={2} style={styles.rowTitle}>{article.title}</Text><Text style={styles.rowMeta}>{outletDisplayName(article.publisher ?? "Source")}{age(article.ts_pub) ? ` · ${age(article.ts_pub)}` : ""}{article.x != null ? <Text style={{ color: leanColor(articleCoordinates(article.x)) }}> · {leanWord(articleCoordinates(article.x))}</Text> : null}</Text></View>
   </TouchableOpacity>;
 }
 
@@ -522,5 +568,10 @@ const styles = StyleSheet.create({
   sheet: { position: "absolute", bottom: 0, left: 0, right: 0, backgroundColor: C.cream, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 3, elevation: 12, shadowColor: "#382F24", shadowOpacity: .14, shadowRadius: 10, zIndex: 20 }, grabArea: { height: 30, alignItems: "center", justifyContent: "center" }, grabber: { width: 42, height: 5, borderRadius: 4, backgroundColor: "#DED4C4" }, kicker: { color: C.muted, fontFamily: "Georgia", fontSize: 10, letterSpacing: 1.1, fontWeight: "800", marginBottom: 5 }, sheetTitle: { color: C.ink, fontSize: 18, lineHeight: 23, fontWeight: "900", marginBottom: 7 }, summary: { color: "#403930", fontSize: 13, lineHeight: 18, marginTop: 4 }, summaryLabel: { color: "#6F9A57", fontSize: 10, fontWeight: "900", letterSpacing: .8 }, articleHeading: { flexDirection: "row", gap: 10, alignItems: "flex-start" }, headingThumb: { width: 62, height: 62, borderRadius: 12, backgroundColor: "#EAE3D8" },
   leanCard: { borderWidth: 1, borderColor: "#ECE3D3", backgroundColor: "#FBF8F1", borderRadius: 16, padding: 9, marginTop: 9 }, compactLean: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 10 }, swipeMore: { marginTop: 9, color: C.muted, fontSize: 11, fontWeight: "700" }, swipeWhy: { marginTop: 4, color: C.muted, fontSize: 11, fontWeight: "700" }, miniMap: { height: 112, backgroundColor: "#F3EFE6", borderRadius: 11, overflow: "hidden", borderWidth: 1, borderColor: "#E6DCCB" }, miniDotLayer: { position: "absolute", inset: 0 }, miniAxis: { position: "absolute", zIndex: 3, fontSize: 8, letterSpacing: 1, fontWeight: "900" }, thisArticle: { position: "absolute", backgroundColor: "#FFFDFA", color: C.ink, fontSize: 9, fontWeight: "800", paddingHorizontal: 5, borderRadius: 6, zIndex: 4 }, leanTags: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 }, leanTag: { overflow: "hidden", borderRadius: 12, paddingHorizontal: 8, paddingVertical: 5, fontSize: 10.5, fontWeight: "900" }, explanation: { marginTop: 9, padding: 10, borderRadius: 12, color: "#403930", backgroundColor: "#F3EFE6", fontSize: 12, lineHeight: 17 }, explanationTitle: { color: "#9A3C37", fontWeight: "900" },
   actionRow: { flexDirection: "row", alignItems: "center", gap: 9, marginTop: 10, flexWrap: "wrap" }, readButton: { backgroundColor: C.ink, borderRadius: 16, paddingHorizontal: 15, paddingVertical: 10, alignSelf: "flex-start" }, readText: { color: "white", fontSize: 13, fontWeight: "900" }, domain: { color: "#D0C7BC", fontWeight: "600", fontSize: 10 }, moreButton: { borderWidth: 1, borderColor: "#E2D8C6", borderRadius: 16, paddingHorizontal: 10, paddingVertical: 8 }, moreText: { color: C.muted, fontSize: 10, fontWeight: "800" }, hint: { color: C.muted, fontSize: 10, fontWeight: "700" },
-  addButton: { backgroundColor: C.amber, borderRadius: 17, paddingVertical: 10, paddingHorizontal: 14, alignSelf: "flex-start", marginTop: 10 }, addText: { color: "white", fontWeight: "900", fontSize: 13 }, sectionTitle: { color: "#9A8F80", fontSize: 10, fontWeight: "900", letterSpacing: 1.2, marginTop: 16, marginBottom: 8 }, leanBar: { height: 10, borderRadius: 5, overflow: "hidden", flexDirection: "row", gap: 2 }, barLabels: { color: C.muted, fontSize: 9, fontWeight: "800", marginTop: 5 }, outletChips: { flexDirection: "row", flexWrap: "wrap", gap: 6 }, outletChip: { borderWidth: 1, borderColor: "#E2D8C6", backgroundColor: "#F3EEE4", color: C.ink, borderRadius: 16, paddingHorizontal: 9, paddingVertical: 6, fontSize: 11, fontWeight: "800" }, articleRow: { flexDirection: "row", alignItems: "center", gap: 9, paddingVertical: 7, borderBottomWidth: 1, borderBottomColor: "#F1EBE0" }, rowThumb: { width: 42, height: 42, borderRadius: 9, backgroundColor: "#EAE3D8" }, rowTitle: { color: C.ink, fontSize: 12, lineHeight: 15, fontWeight: "800" }, rowMeta: { color: C.muted, fontSize: 10, marginTop: 3, fontWeight: "700" }, pinned: { position: "absolute", bottom: 0, left: 0, right: 0, paddingHorizontal: 20, paddingVertical: 12, backgroundColor: C.cream, borderTopWidth: 1, borderColor: "#F1EBE0" }, flight: { position: "absolute", width: 68, height: 68, borderRadius: 34, borderWidth: 3, borderColor: "white", zIndex: 19, overflow: "hidden" }, dim: { ...StyleSheet.absoluteFillObject, backgroundColor: "transparent", zIndex: 15 }, toast: { position: "absolute", bottom: 20, left: 20, backgroundColor: C.ink, color: "white", padding: 10, borderRadius: 10, zIndex: 18 },
+  srcMeta: { flexDirection: "row", alignItems: "center" }, srcLogo: { width: 18, height: 18, borderRadius: 5, marginRight: 7 }, srcText: { flex: 1, color: C.muted, fontSize: 12, fontWeight: "600" }, srcName: { color: "#5D554C", fontWeight: "700" },
+  edTitle: { fontFamily: "Georgia", color: C.ink, fontSize: 20, lineHeight: 25, fontWeight: "700", marginTop: 6, letterSpacing: -0.2 }, edTitleBig: { fontSize: 24, lineHeight: 30, marginTop: 9 }, edRow: { flexDirection: "row", alignItems: "center", marginTop: 10 }, edDot: { width: 8, height: 8, borderRadius: 4, marginRight: 7 }, edRowText: { color: "#5D554C", fontSize: 13, fontWeight: "600" }, edSep: { color: "#C9BFB1" }, edRead: { backgroundColor: C.ink, borderRadius: 20, paddingHorizontal: 16, paddingVertical: 9 }, edReadText: { color: "white", fontSize: 14, fontWeight: "700" }, edHint: { color: "#A39887", fontSize: 11.5, fontWeight: "600", marginTop: 8 },
+  edHero: { width: "100%", height: 150, borderRadius: 16, backgroundColor: "#EAE3D8", marginBottom: 14 }, edBody: { fontFamily: "Georgia", color: "#3A342D", fontSize: 16, lineHeight: 24, marginTop: 12 }, edH: { color: C.ink, fontSize: 13, fontWeight: "800", marginTop: 24, marginBottom: 2 }, edExp: { color: "#6B6257", fontSize: 13, lineHeight: 19, marginTop: 8 },
+  sliderKnob: { position: "absolute", top: 0, width: 16, height: 16, marginLeft: -8, borderRadius: 8, borderWidth: 3, borderColor: "white", shadowColor: "#000", shadowOpacity: 0.25, shadowRadius: 3, shadowOffset: { width: 0, height: 1 }, elevation: 2 }, sliderLabels: { flexDirection: "row", justifyContent: "space-between", marginTop: 6 }, sliderEnd: { color: "#A39887", fontSize: 11, fontWeight: "600" }, sliderMid: { color: C.ink, fontSize: 11.5, fontWeight: "700" },
+  edBtn: { backgroundColor: C.ink, borderRadius: 14, paddingVertical: 14, alignItems: "center" }, edBtnText: { color: "white", fontSize: 15, fontWeight: "700" },
+  addButton: { backgroundColor: C.amber, borderRadius: 17, paddingVertical: 10, paddingHorizontal: 14, alignSelf: "flex-start", marginTop: 10 }, addText: { color: "white", fontWeight: "900", fontSize: 13 }, sectionTitle: { color: "#9A8F80", fontSize: 10, fontWeight: "900", letterSpacing: 1.2, marginTop: 16, marginBottom: 8 }, leanBar: { height: 10, borderRadius: 5, overflow: "hidden", flexDirection: "row", gap: 2 }, barLabels: { color: C.muted, fontSize: 9, fontWeight: "800", marginTop: 5 }, outletChips: { flexDirection: "row", flexWrap: "wrap", gap: 6 }, outletChip: { borderWidth: 1, borderColor: "#E2D8C6", backgroundColor: "#F3EEE4", color: C.ink, borderRadius: 16, paddingHorizontal: 9, paddingVertical: 6, fontSize: 11, fontWeight: "800" }, articleRow: { flexDirection: "row", alignItems: "center", gap: 11, paddingVertical: 10, borderTopWidth: 1, borderTopColor: "#F0E9DD" }, rowThumb: { width: 46, height: 46, borderRadius: 10, backgroundColor: "#EAE3D8" }, rowTitle: { color: C.ink, fontSize: 13, lineHeight: 17, fontWeight: "700" }, rowMeta: { color: C.muted, fontSize: 11.5, marginTop: 3, fontWeight: "600" }, pinned: { position: "absolute", bottom: 0, left: 0, right: 0, paddingHorizontal: 20, paddingTop: 10, paddingBottom: 14, backgroundColor: C.cream }, flight: { position: "absolute", width: 68, height: 68, borderRadius: 34, borderWidth: 3, borderColor: "white", zIndex: 19, overflow: "hidden" }, dim: { ...StyleSheet.absoluteFillObject, backgroundColor: "transparent", zIndex: 15 }, toast: { position: "absolute", bottom: 20, left: 20, backgroundColor: C.ink, color: "white", padding: 10, borderRadius: 10, zIndex: 18 },
 });
