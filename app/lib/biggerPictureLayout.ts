@@ -118,7 +118,8 @@ export function layoutTopicOutlets(articles: LeanArticle[], width: number, heigh
     y: height / 2 - (node.leanY / 100) * height * 0.38,
   }));
   const bounds = { w: 90, h: 82 };
-  const center = { x: width / 2, y: height * 0.43, w: 204, h: 62 };
+  // Hub = 68px icon circle with the name under it (circle centered at 0.43h - 14).
+  const center = { x: width / 2, y: height * 0.43 + 6, w: 200, h: 112 };
   const collides = (a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }) =>
     Math.abs(a.x - b.x) < (a.w + b.w) / 2 + 8 && Math.abs(a.y - b.y) < (a.h + b.h) / 2 + 8;
   const placed: TopicOutletNode[] = [];
