@@ -128,7 +128,10 @@ export function layoutTopicOutlets(articles: LeanArticle[], width: number, heigh
   const hubY = height * 0.43 - 14;
   const hubCircle = { x: width / 2, y: hubY, w: 76, h: 76 };
   const hubLabel = { x: width / 2, y: hubY + 56, w: 170, h: 38 };
-  const hitsHub = (rect: { x: number; y: number; w: number; h: number }) => collides(rect, hubCircle) || collides(rect, hubLabel);
+  // LEFT / RIGHT labels sit at the two ends of the middle line; keep tiles off them.
+  const leftTag = { x: 34, y: height / 2, w: 60, h: 22 };
+  const rightTag = { x: width - 34, y: height / 2, w: 64, h: 22 };
+  const hitsHub = (rect: { x: number; y: number; w: number; h: number }) => collides(rect, hubCircle) || collides(rect, hubLabel) || collides(rect, leftTag) || collides(rect, rightTag);
   const collides = (a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }) =>
     Math.abs(a.x - b.x) < (a.w + b.w) / 2 + 8 && Math.abs(a.y - b.y) < (a.h + b.h) / 2 + 8;
   const placed: TopicOutletNode[] = [];

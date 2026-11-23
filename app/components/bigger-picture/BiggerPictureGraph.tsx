@@ -96,8 +96,8 @@ function LeanGround({ width, height }: { width: number; height: number }) {
 
 function AxisLabels({ width, height }: { width: number; height: number }) {
   return <View pointerEvents="none" style={[StyleSheet.absoluteFill, { width, height, zIndex: 20 }]}>
-    <Text style={[styles.axisTag, { left: 10, bottom: 8, color: "#4F7CC9" }]}>◂ LEFT</Text>
-    <Text style={[styles.axisTag, { right: 10, bottom: 8, color: "#C9584F" }]}>RIGHT ▸</Text>
+    <Text style={[styles.axisTag, { left: 6, top: height / 2 - 9, color: "#4F7CC9" }]}>◂ LEFT</Text>
+    <Text style={[styles.axisTag, { right: 6, top: height / 2 - 9, color: "#C9584F" }]}>RIGHT ▸</Text>
     <Text style={[styles.axisTag, { top: 10, alignSelf: "center", color: "#6F9A5C" }]}>▴ HARD NEWS</Text>
     <Text style={[styles.axisTag, { bottom: 8, alignSelf: "center", color: "#6F9A5C" }]}>OPINION ▾</Text>
   </View>;
@@ -105,8 +105,8 @@ function AxisLabels({ width, height }: { width: number; height: number }) {
 
 function PhotoBubble({ article, size = 54, border, onPress, count, label }: { article: StoryArticle; size?: number; border: string; onPress: () => void; count?: number; label?: string }) {
   return <Squish onPress={onPress} style={{ alignItems: "center", width: 90 }}>
-    <View style={{ width: size, height: size, borderRadius: size / 2, borderWidth: 3, borderColor: border, backgroundColor: "#fff", alignItems: "center", justifyContent: "center" }}>
-      {article.image_url ? <Image source={{ uri: article.image_url }} transition={200} cachePolicy="memory-disk" contentFit="cover" style={{ width: size - 6, height: size - 6, borderRadius: (size - 6) / 2, backgroundColor: "#EAE3D8" }} /> : getSourceLogo(article.publisher ?? "") ? <Image source={getSourceLogo(article.publisher ?? "")!} contentFit="contain" style={{ width: size - 18, height: size - 18 }} /> : <Text style={{ color: C.muted, fontWeight: "900" }}>{outletDisplayName(article.publisher ?? "?").slice(0, 3).toUpperCase()}</Text>}
+    <View style={{ width: size, height: size, borderRadius: 14, borderWidth: 3, borderColor: border, backgroundColor: "#fff", alignItems: "center", justifyContent: "center" }}>
+      {article.image_url ? <Image source={{ uri: article.image_url }} transition={200} cachePolicy="memory-disk" contentFit="cover" style={{ width: size - 6, height: size - 6, borderRadius: 11, backgroundColor: "#EAE3D8" }} /> : getSourceLogo(article.publisher ?? "") ? <Image source={getSourceLogo(article.publisher ?? "")!} contentFit="contain" style={{ width: size - 18, height: size - 18 }} /> : <Text style={{ color: C.muted, fontWeight: "900" }}>{outletDisplayName(article.publisher ?? "?").slice(0, 3).toUpperCase()}</Text>}
       {!!count && count > 1 && <Text style={[styles.countBadge, { backgroundColor: border }]}>×{count}</Text>}
     </View>
     <Text numberOfLines={1} style={styles.bubbleLabel}>{label ?? outletDisplayName(article.publisher ?? "Source")}</Text>
@@ -374,10 +374,11 @@ export function BiggerPictureGraph({ story, articleId, onClose }: { story: Bigge
     ...topicPoints.map(({ label, x, y }) => ({ key: `topic-${label}`, x1: cx, y1: cy, x2: x, y2: y, stroke: "#E2B77A", width: 1.5 })),
   ];
   const hubY = mapHeight * 0.43 - 14;
+  const topicOutletCount = new Set(topicArticles.map((item) => item.publisher ?? "?")).size;
   const topicConnections: LineItem[] = topicNodes.map((node) => ({ key: node.publisher, x1: cx, y1: hubY, x2: node.x, y2: node.y - 8, stroke: leanColor(node.leanX), width: 1.25 }));
   const activeSheetArticle = article ?? story.articles.find((item) => String(item.article_id) === articleId);
   const articleGroup = articleLevel?.reachedFrom?.articles ?? (activeSheetArticle?.publisher ? articleGraph.outletArticles[activeSheetArticle.publisher] ?? [] : []);
-  const kicker = topicLevel ? `${topicLevel.kind === "person" ? "PERSON" : "TOPIC"} · ${topicArticles.length} ARTICLES · MOST RECENT` : sameLevel ? "SAME STORY · LEAN MAP" : `${activeSheetArticle?.publisher?.toUpperCase() ?? "STORY"} · ${age(activeSheetArticle?.ts_pub).toUpperCase()}${articleLevel?.reachedFrom ? ` · NEWEST OF ${articleLevel.reachedFrom.count}` : ""}`;
+  const kicker = topicLevel ? `${topicArticles.length} ARTICLES FROM ${topicOutletCount} OUTLETS · PLACED BY LEAN` : sameLevel ? "SAME STORY · LEAN MAP" : `${activeSheetArticle?.publisher?.toUpperCase() ?? "STORY"} · ${age(activeSheetArticle?.ts_pub).toUpperCase()}${articleLevel?.reachedFrom ? ` · NEWEST OF ${articleLevel.reachedFrom.count}` : ""}`;
 
   const renderArticleLevel = (focus: StoryArticle, graph: BiggerPicture) => {
     const connections = layoutArticleTopics(distinctTopics(graph.topics, 3), cx, cy, width, mapHeight);
@@ -464,7 +465,7 @@ export function BiggerPictureGraph({ story, articleId, onClose }: { story: Bigge
       <GestureDetector gesture={pan}><TouchableOpacity onPress={toggleSheet} style={styles.grabArea}><View style={styles.grabber} /></TouchableOpacity></GestureDetector>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 95 }} showsVerticalScrollIndicator={false}>
         <Animated.View key={topicLevel ? `t:${topicLevel.kind}:${topicLevel.label}` : sameLevel ? "same" : `a:${currentArticle?.article_id ?? "root"}`} entering={reducedMotion ? FadeIn.duration(110) : riseIn}>
-        <Text style={[styles.kicker, topicLevel && { color: C.amber }]}>{topicLevel ? `${topicLevel.kind === "person" ? "PERSON" : "TOPIC"} · ${topicArticles.length} ARTICLES · MOST RECENT` : sameLevel ? "SAME STORY · LEAN MAP" : `${currentArticle?.publisher?.toUpperCase() ?? "STORY"} · ${age(currentArticle?.ts_pub).toUpperCase()}${articleLevel?.reachedFrom && isNewestOfGroup ? ` · NEWEST OF ${articleLevel.reachedFrom.count}` : ""}`}</Text>
+        <Text style={[styles.kicker, topicLevel && { color: C.amber }]}>{topicLevel ? `${topicArticles.length} ARTICLES FROM ${topicOutletCount} OUTLETS · PLACED BY LEAN` : sameLevel ? "SAME STORY · LEAN MAP" : `${currentArticle?.publisher?.toUpperCase() ?? "STORY"} · ${age(currentArticle?.ts_pub).toUpperCase()}${articleLevel?.reachedFrom && isNewestOfGroup ? ` · NEWEST OF ${articleLevel.reachedFrom.count}` : ""}`}</Text>
         {topicLevel ? <>
           <Text style={styles.sheetTitle}>{topicLevel.label}</Text>
           {!!topicLevel.description && <Text style={styles.summary}>{topicLevel.description}</Text>}
