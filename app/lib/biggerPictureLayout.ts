@@ -296,3 +296,40 @@ export function layoutStoryArticles(articles: LeanArticle[], width: number, heig
   void selectedId;
   return nodes;
 }
+
+const TOPIC_FILLER = new Set(["us", "u", "s", "the", "of", "and", "in", "on", "for", "a", "results", "result", "outcomes", "outcome", "news", "latest", "update", "updates"]);
+const topicTokens = (label: string) => new Set(
+  label.toLowerCase().replace(/u\.s\./g, "us").replace(/[^a-z0-9 ]/g, " ").split(/\s+/)
+    .map((word) => word.replace(/s$/, ""))
+    .filter((word) => word && !TOPIC_FILLER.has(word) && !/^\d{4}$/.test(word)),
+);
+
+/** Drop near-duplicate topic names ("Midterm Election Results" vs "2026 Midterm Election Outcomes") so each circle is a real choice. */
+export function distinctTopics(labels: string[], max = 4): string[] {
+  const kept: Array<{ label: string; tokens: Set<string> }> = [];
+  for (const label of labels) {
+    const tokens = topicTokens(label);
+    const duplicate = kept.some((other) => {
+      const shared = [...tokens].filter((word) => other.tokens.has(word)).length;
+      const smaller = Math.min(tokens.size, other.tokens.size);
+      const union = new Set([...tokens, ...other.tokens]).size;
+      return (smaller >= 2 && shared === smaller) || (union > 0 && shared / union >= 0.6);
+    });
+    if (!duplicate) kept.push({ label, tokens });
+    if (kept.length >= max) break;
+  }
+  return kept.map((item) => item.label);
+}
+
+/** Topic circles on an arc below the article (people sit above it). */
+export function layoutArticleTopics(labels: string[], cx: number, cy: number, width: number, height: number) {
+  const n = labels.length;
+  const rx = Math.min(width * 0.36, 150);
+  const ry = Math.min(135, Math.max(90, height - cy - 75));
+  return labels.map((label, index) => {
+    // Few topics sit close under the article; more fan out wider.
+    const half = n <= 1 ? 0 : Math.min(0.34, 0.12 * (n - 1) + 0.08);
+    const angle = Math.PI * (0.5 + half - (n <= 1 ? 0 : (2 * half * index) / (n - 1)));
+    return { label, x: cx + Math.cos(angle) * rx, y: cy + Math.sin(angle) * ry };
+  });
+}
