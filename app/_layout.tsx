@@ -18,6 +18,8 @@ import { supabase } from './services/supabase';
 import { endSession, startSession, trackPageView, trackPushOpen } from './lib/analytics';
 import { writeDailyDigestOpenRequest } from './lib/dailyDigest';
 import { startUiStallMonitor } from './lib/uiStallMonitor';
+// Side effect: starts the launch update check while the splash is still up.
+import { updateGateReady } from './lib/updateGate';
 
 function AnalyticsTracker() {
   const pathname = usePathname();
@@ -119,8 +121,9 @@ function RootRedirect() {
       router.dismissTo((returnTo || '/') as any);
     }
 
-    // The route is settled for this auth state; reveal the app.
-    void SplashScreen.hideAsync().catch(() => undefined);
+    // The route is settled for this auth state; reveal the app once the launch
+    // update check is done (it may reload into a newer bundle instead).
+    void updateGateReady.then(() => SplashScreen.hideAsync()).catch(() => undefined);
   }, [session, profile, loading, navigatorReady, segments, isGuestMode, params.returnTo]);
 
   return null;
