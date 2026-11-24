@@ -18,10 +18,29 @@ import { TopicIcon } from "./TopicIcon";
 import type { GraphNode } from "./Nodes";
 
 const C = { bg: "#F7F3EA", ink: "#2E2A25", green: "#8DAE73", orange: "#D9802E", amber: "#E9A24A", cream: "#FFFDFA", muted: "#8A7F72" };
-type Level =
+// id + pending (11/24 smoothness): a level is pushed as soon as the tap's flight lands and
+// fills in when its data arrives, instead of the map dimming while the server answers.
+type Level = { id?: number; pending?: boolean } & (
   | { kind: "article"; label: string; article: StoryArticle; graph: BiggerPicture; reachedFrom?: { outlet: string; count: number; articles: StoryArticle[] } }
   | { kind: "topic" | "person"; label: string; articles: StoryArticle[]; description: string; entityId?: number }
-  | { kind: "same_story"; label: string; graph: BiggerPicture; article: StoryArticle };
+  | { kind: "same_story"; label: string; graph: BiggerPicture; article: StoryArticle });
+let levelSeq = 0;
+// Resolves with the value if it is ready within ms, else with undefined (the promise keeps going).
+const within = <T,>(promise: Promise<T>, ms: number) => Promise.race([promise.then((value) => ({ value }), () => undefined), new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), ms))]);
+const emptyGraph = (article: StoryArticle): BiggerPicture => ({ outlets: [], people: [], image: article.image_url, articles: [article], outletArticles: {}, entities: [], topics: [] });
+const topicArticlesFrom = (result: any) => {
+  const seen = new Set<string>();
+  return isTopicResult(result).map(asArticle).filter((item: StoryArticle) => {
+    if (!Number.isFinite(Date.parse(item.ts_pub ?? ""))) return false;
+    const key = item.title.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 60);
+    if (!key || seen.has(key)) return false; seen.add(key); return true;
+  });
+};
+const topicDescriptionFrom = (result: any, name: string) => {
+  const descriptions = Array.isArray(result) ? result : result?.topics ?? result?.results ?? [];
+  const match = descriptions.find((item: any) => String(item.name ?? item.topic ?? "").toLowerCase() === name.toLowerCase());
+  return String(match?.description ?? "");
+};
 type LineItem = { key: string; x1: number; y1: number; x2: number; y2: number; stroke: string; width: number };
 
 const isTopicResult = (result: any) => Array.isArray(result) ? result : result?.articles ?? result?.results ?? [];
@@ -303,53 +322,70 @@ export function BiggerPictureGraph({ story, articleId, onClose }: { story: Bigge
       x_explanation: article.meta?.x_explanation ?? "", y_explanation: article.meta?.y_explanation ?? "",
     } });
   }, []);
+  // Patch a pushed level in place once its data lands (no-op if the user already left it).
+  const patchLevel = useCallback((id: number, patch: (level: Level) => Level) => {
+    const index = stackRef.current.findIndex((level) => level.id === id);
+    if (index < 0) return;
+    const next = [...stackRef.current];
+    next[index] = patch(next[index]);
+    stackRef.current = next; setStack(next);
+  }, []);
+  const dropLevel = useCallback((id: number, message: string) => {
+    const index = stackRef.current.findIndex((level) => level.id === id);
+    if (index < 0) return;
+    const next = stackRef.current.slice(0, index);
+    stackRef.current = next; setStack(next); setNotice(message);
+  }, []);
+  const landMs = reducedMotion ? 120 : 300;
   const enterTopic = useCallback(async (name: string) => {
-    beginLoading(); setNotice("");
-    try {
-      const [result, descriptionResult] = await Promise.all([searchTopicArticles(name), searchTopicDescription(name)]);
-      const raw = isTopicResult(result);
-      const seen = new Set<string>();
-      const articles = raw.map(asArticle).filter((item: StoryArticle) => {
-        if (!Number.isFinite(Date.parse(item.ts_pub ?? ""))) return false;
-        const key = item.title.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 60);
-        if (!key || seen.has(key)) return false; seen.add(key); return true;
-      });
-      const descriptions = Array.isArray(descriptionResult) ? descriptionResult : descriptionResult?.topics ?? descriptionResult?.results ?? [];
-      const match = descriptions.find((item: any) => String(item.name ?? item.topic ?? "").toLowerCase() === name.toLowerCase());
-      const description = match?.description ?? "";
-      push({ kind: "topic", label: name, articles, description });
-      void trackEvent("bigger_picture_step", { kind: "topic", depth: stackRef.current.length });
-    } catch { setNotice("Couldn’t load this topic"); }
-    finally { endLoading(); setFlightVisual(null); }
-  }, [push, beginLoading, endLoading]);
+    setNotice("");
+    const articlesP = searchTopicArticles(name).then(topicArticlesFrom);
+    const descriptionP = searchTopicDescription(name).then((result) => topicDescriptionFrom(result, name)).catch(() => "");
+    const ready = await within(articlesP, landMs);
+    const id = ++levelSeq;
+    push({ id, kind: "topic", label: name, articles: ready?.value ?? [], description: "", pending: !ready });
+    setFlightVisual(null);
+    void trackEvent("bigger_picture_step", { kind: "topic", depth: stackRef.current.length });
+    void descriptionP.then((description) => { if (description) patchLevel(id, (level) => ({ ...level, description } as Level)); });
+    if (!ready) articlesP.then((articles) => patchLevel(id, (level) => ({ ...level, articles, pending: false } as Level)), () => dropLevel(id, "Couldn’t load this topic"));
+  }, [push, patchLevel, dropLevel, landMs]);
   const enterPerson = useCallback(async (entityId: number, name: string) => {
-    beginLoading(); setNotice("");
-    try {
-      const payload: EntityCoverage = await loadEntity(entityId);
-      const articles = (payload.articles ?? []).map(asArticle);
-      push({ kind: "person", label: name, articles, description: payload.description ?? "", entityId });
-      void trackEvent("bigger_picture_step", { kind: "person", depth: stackRef.current.length });
-    } catch { setNotice("Couldn’t load this person"); }
-    finally { endLoading(); setFlightVisual(null); }
-  }, [push, beginLoading, endLoading]);
+    setNotice("");
+    const payloadP = loadEntity(entityId);
+    const ready = await within(payloadP, landMs);
+    const id = ++levelSeq;
+    const fill = (payload: EntityCoverage) => ({ articles: (payload.articles ?? []).map(asArticle), description: payload.description ?? "" });
+    push({ id, kind: "person", label: name, entityId, ...(ready ? fill(ready.value) : { articles: [], description: "" }), pending: !ready });
+    setFlightVisual(null);
+    void trackEvent("bigger_picture_step", { kind: "person", depth: stackRef.current.length });
+    if (!ready) payloadP.then((payload) => patchLevel(id, (level) => ({ ...level, ...fill(payload), pending: false } as Level)), () => dropLevel(id, "Couldn’t load this person"));
+  }, [push, patchLevel, dropLevel, landMs]);
   const enterArticle = useCallback(async (article: StoryArticle, group?: TopicOutletNode) => {
-    beginLoading(); setNotice("");
-    try {
-      const [detail, graph] = await Promise.all([loadArticleDetails(article.article_id).catch(() => article), loadStory(String(article.article_id))]);
-      const normalized = { ...article, ...detail };
-      setDetails((items) => ({ ...items, [normalized.article_id]: normalized }));
-      const nextGraph = graph ?? story;
-      // Hopping between one outlet's articles (the "more from" list) swaps the article in place
-      // so the trail does not repeat the outlet and the list stays available.
-      const top = stackRef.current[stackRef.current.length - 1];
-      const sibling = !group && top?.kind === "article" && top.reachedFrom?.articles.some((item) => item.article_id === article.article_id) ? top.reachedFrom : undefined;
-      if (sibling) stackRef.current = stackRef.current.slice(0, -1);
-      push({ kind: "article", label: normalized.publisher ?? "Story", article: normalized, graph: nextGraph,
-        reachedFrom: sibling ?? (group && group.count > 1 ? { outlet: group.publisher, count: group.count, articles: group.articles } : undefined) });
-      void trackEvent("bigger_picture_step", { kind: "article", depth: stackRef.current.length });
-    } catch { setNotice("Couldn’t load this article"); }
-    finally { endLoading(); setFlightVisual(null); }
-  }, [push, story, beginLoading, endLoading]);
+    setNotice("");
+    const detailP = loadArticleDetails(article.article_id).catch(() => article);
+    const graphP = loadStory(String(article.article_id));
+    const ready = await within(Promise.all([detailP, graphP]), landMs);
+    // Hopping between one outlet's articles (the "more from" list) swaps the article in place
+    // so the trail does not repeat the outlet and the list stays available.
+    const top = stackRef.current[stackRef.current.length - 1];
+    const sibling = !group && top?.kind === "article" && top.reachedFrom?.articles.some((item) => item.article_id === article.article_id) ? top.reachedFrom : undefined;
+    if (sibling) stackRef.current = stackRef.current.slice(0, -1);
+    const id = ++levelSeq;
+    const known = { ...article, ...(details[article.article_id] ?? {}) };
+    const normalized = ready ? { ...known, ...ready.value[0] } : known;
+    if (ready) setDetails((items) => ({ ...items, [normalized.article_id]: normalized }));
+    push({ id, kind: "article", label: normalized.publisher ?? "Story", article: normalized, graph: ready ? ready.value[1] ?? story : emptyGraph(normalized), pending: !ready,
+      reachedFrom: sibling ?? (group && group.count > 1 ? { outlet: group.publisher, count: group.count, articles: group.articles } : undefined) });
+    setFlightVisual(null);
+    void trackEvent("bigger_picture_step", { kind: "article", depth: stackRef.current.length });
+    if (ready) return;
+    void detailP.then((detail) => {
+      const merged = { ...known, ...detail };
+      setDetails((items) => ({ ...items, [merged.article_id]: merged }));
+      patchLevel(id, (level) => level.kind === "article" ? { ...level, article: { ...level.article, ...detail } } : level);
+    });
+    void graphP.then((graph) => patchLevel(id, (level) => level.kind === "article" ? { ...level, graph: graph ?? story, pending: false } : level), () => patchLevel(id, (level) => level.kind === "article" ? { ...level, graph: story, pending: false } : level));
+  }, [push, story, details, patchLevel, dropLevel, landMs]);
   const enterSameStory = useCallback(() => {
     const article = current?.kind === "article" ? current.article : rootArticle;
     const graph = current?.kind === "article" ? current.graph : story;
@@ -381,15 +417,18 @@ export function BiggerPictureGraph({ story, articleId, onClose }: { story: Bigge
       const tasks: Array<() => Promise<unknown>> = [];
       if (!topicLevel && !sameLevel) {
         // Warm the topic photos too, so bubbles land with their pictures (images come from publisher CDNs, not our backend).
-        for (const label of distinctTopics(articleGraph.topics, 3)) tasks.push(() => searchTopicArticles(label).then((result: any) => { const urls = isTopicResult(result).map((item: any) => item?.image_url).filter((url: unknown): url is string => typeof url === "string" && url.length > 0).slice(0, 24); if (urls.length) void Image.prefetch(urls); }), () => searchTopicDescription(label));
+        // Topic search is the slow call (~2.5s server side), so all of them start first.
+        const labels = distinctTopics(articleGraph.topics, 3);
+        for (const label of labels) tasks.push(() => searchTopicArticles(label).then((result: any) => { const urls = isTopicResult(result).map((item: any) => item?.image_url).filter((url: unknown): url is string => typeof url === "string" && url.length > 0).slice(0, 24); if (urls.length) void Image.prefetch(urls); }));
         for (const person of people) tasks.push(() => loadEntity(person.entity_id));
+        for (const label of labels) tasks.push(() => searchTopicDescription(label));
       } else if (topicLevel) {
         for (const node of topicNodes.slice(0, 8)) tasks.push(() => loadArticleDetails(node.pick.article_id), () => loadStory(String(node.pick.article_id)));
       }
       let cursor = 0;
       const worker = async () => { while (!cancelled && cursor < tasks.length) { const task = tasks[cursor++]; try { await task(); } catch { /* best effort */ } } };
-      void Promise.all([worker(), worker()]);
-    }, 300);
+      void Promise.all([worker(), worker(), worker(), worker()]);
+    }, 60);
     return () => { cancelled = true; clearTimeout(timer); };
   }, [articleLevel?.article.article_id, topicLevel?.kind, topicLevel?.label, articleGraph, topicNodes, people]);
   const articleTopics = articleGraph.topics.slice(0, 5);
@@ -418,7 +457,7 @@ export function BiggerPictureGraph({ story, articleId, onClose }: { story: Bigge
         return <Animated.View key={person.entity_id} entering={burstFrom(cx - x, cy - y, index, reducedMotion)} style={[styles.personBubble, { left: x - 32, top: y - 30 }]}><Squish onPress={() => { startFlight("person", person.name, null, x, y); void enterPerson(person.entity_id, person.name); }} style={{ alignItems: "center", width: "100%" }}><View style={styles.personCircle}><Text style={styles.initials}>{initials}</Text></View><Text numberOfLines={1} style={styles.personName}>{shortPersonName(person.name)}</Text></Squish></Animated.View>;
       })}
       {connections.map((node, index) => <Animated.View key={node.label} entering={burstFrom(cx - node.x, cy - node.y, persons.length + index, reducedMotion)} style={[styles.topicBubble, { left: node.x - 62, top: node.y - 26 }]}><Squish onPress={() => { startFlight("topic", node.label, null, node.x, node.y); void enterTopic(node.label); }} style={{ alignItems: "center", width: "100%" }}><View style={styles.topicCircle}><TopicIcon label={node.label} /></View><Text numberOfLines={3} style={styles.topicName}>{node.label}</Text></Squish></Animated.View>)}
-      <TouchableOpacity onPress={enterSameStory} style={[styles.sameStory, { left: Math.min(width - 126, cx + 78), top: cy - 28 }]}><Text style={{ color: "white", fontWeight: "800", fontSize: 12 }}>◐ Same story</Text></TouchableOpacity>
+      {articleLevel?.pending ? null : <TouchableOpacity onPress={enterSameStory} style={[styles.sameStory, { left: Math.min(width - 126, cx + 78), top: cy - 28 }]}><Text style={{ color: "white", fontWeight: "800", fontSize: 12 }}>◐ Same story</Text></TouchableOpacity>}
       <CenterArticle article={focus} label={stack.length === 0 ? "This story" : outletDisplayName(focus.publisher ?? "Source")} />
     </View>;
   };
@@ -438,6 +477,7 @@ export function BiggerPictureGraph({ story, articleId, onClose }: { story: Bigge
         ? <View style={[styles.hubCircle, styles.hubPerson]}><Text style={styles.hubInitials}>{(topicLevel?.label ?? "").split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</Text></View>
         : <View style={[styles.hubCircle, styles.hubTopic]}><TopicIcon label={topicLevel?.label ?? ""} size={30} /></View>}
       <Text numberOfLines={2} style={styles.hubName}>{topicLevel?.label}</Text>
+      {topicLevel?.pending ? <Animated.Text entering={FadeIn.delay(250).duration(200)} style={styles.pendingText}>Finding coverage…</Animated.Text> : null}
     </View>
     {topicNodes.map((node, index) => <Animated.View key={node.publisher} entering={burstFrom(cx - node.x, mapHeight * 0.43 - node.y, index, reducedMotion)} style={[styles.photoNode, { left: node.x - 45, top: node.y - 38 }]}>
       <PhotoBubble article={node.pick} border={leanColor(node.leanX)} onPress={() => tapTopicOutlet(node)} label={outletDisplayName(node.publisher)} />
@@ -494,12 +534,12 @@ export function BiggerPictureGraph({ story, articleId, onClose }: { story: Bigge
       <GestureDetector gesture={pan}><TouchableOpacity onPress={toggleSheet} style={styles.grabArea}><View style={styles.grabber} /></TouchableOpacity></GestureDetector>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 95 }} showsVerticalScrollIndicator={false}>
         <Animated.View key={topicLevel ? `t:${topicLevel.kind}:${topicLevel.label}` : sameLevel ? "same" : `a:${currentArticle?.article_id ?? "root"}`} entering={reducedMotion ? FadeIn.duration(110) : riseIn}>
-        {topicLevel || sameLevel || !currentArticle ? <Text style={[styles.kicker, topicLevel && { color: C.amber }]}>{topicLevel ? `${topicArticles.length} ARTICLES FROM ${topicOutletCount} OUTLETS · PLACED BY LEAN` : sameLevel ? "SAME STORY · LEAN MAP" : `${currentArticle?.publisher?.toUpperCase() ?? "STORY"} · ${age(currentArticle?.ts_pub).toUpperCase()}${articleLevel?.reachedFrom && isNewestOfGroup ? ` · NEWEST OF ${articleLevel.reachedFrom.count}` : ""}`}</Text> : null}
+        {topicLevel || sameLevel || !currentArticle ? <Text style={[styles.kicker, topicLevel && { color: C.amber }]}>{topicLevel ? (topicLevel.pending ? "FINDING COVERAGE…" : `${topicArticles.length} ARTICLES FROM ${topicOutletCount} OUTLETS · PLACED BY LEAN`) : sameLevel ? "SAME STORY · LEAN MAP" : `${currentArticle?.publisher?.toUpperCase() ?? "STORY"} · ${age(currentArticle?.ts_pub).toUpperCase()}${articleLevel?.reachedFrom && isNewestOfGroup ? ` · NEWEST OF ${articleLevel.reachedFrom.count}` : ""}`}</Text> : null}
         {topicLevel ? <>
           <Text style={styles.sheetTitle}>{topicLevel.label}</Text>
           {!!topicLevel.description && <Text numberOfLines={expanded ? undefined : 2} style={styles.summary}>{topicLevel.description}</Text>}
           <TouchableOpacity onPress={addTopic} style={[styles.addButton, added && { backgroundColor: C.green }]}><Text style={styles.addText}>{added ? "Added ✓" : "+ Add to my feed"}</Text></TouchableOpacity>
-          {!expanded ? <TouchableOpacity onPress={toggleSheet}><Text style={styles.swipeMore}>↑ Where coverage leans, all {topicArticles.length} articles</Text></TouchableOpacity> : null}
+          {!expanded && !topicLevel.pending ? <TouchableOpacity onPress={toggleSheet}><Text style={styles.swipeMore}>↑ Where coverage leans, all {topicArticles.length} articles</Text></TouchableOpacity> : null}
           {expanded ? <>
             <Text style={styles.sectionTitle}>WHERE THE COVERAGE LEANS</Text>
             <View style={styles.leanBar}><View style={{ flex: leanCounts.left, backgroundColor: "#4F7CC9" }} /><View style={{ flex: leanCounts.center, backgroundColor: "#B9AD9B" }} /><View style={{ flex: leanCounts.right, backgroundColor: "#C9584F" }} /></View>
@@ -563,7 +603,7 @@ const styles = StyleSheet.create({
   personBubble: { position: "absolute", width: 78, alignItems: "center", zIndex: 4 }, personCircle: { width: 58, height: 58, borderRadius: 29, borderWidth: 3, borderColor: C.green, backgroundColor: "#fff", alignItems: "center", justifyContent: "center" }, initials: { color: "#527044", fontSize: 17, fontWeight: "900" }, personName: { marginTop: 3, color: C.ink, backgroundColor: "rgba(255,253,250,.92)", borderRadius: 7, paddingHorizontal: 5, fontSize: 11, fontWeight: "800", maxWidth: 86 },
   topicBubble: { position: "absolute", width: 124, alignItems: "center", zIndex: 5 }, topicCircle: { width: 52, height: 52, borderRadius: 26, borderWidth: 2, borderColor: "#F0C98A", backgroundColor: "#FFF4E3", alignItems: "center", justifyContent: "center" }, topicHash: { color: C.amber, fontSize: 22, fontWeight: "900" }, topicName: { marginTop: 3, color: C.ink, backgroundColor: "rgba(255,253,250,.92)", borderRadius: 7, paddingHorizontal: 5, fontSize: 10.5, lineHeight: 13, fontWeight: "800", textAlign: "center", maxWidth: 124 },
   articleTopic: { position: "absolute", flexDirection: "row", alignItems: "center", backgroundColor: "#FFF7EA", borderRadius: 20, borderWidth: 1, borderColor: "#F0C98A", paddingVertical: 5, paddingLeft: 5, paddingRight: 10, height: 34, maxWidth: 180, zIndex: 5 }, hashCircle: { width: 24, height: 24, borderRadius: 12, backgroundColor: C.amber, alignItems: "center", justifyContent: "center", marginRight: 6 }, articleTopicText: { color: "#4A3B22", fontWeight: "800", fontSize: 11.5, maxWidth: 140 }, sameStory: { position: "absolute", backgroundColor: C.ink, paddingHorizontal: 11, paddingVertical: 8, borderRadius: 17, zIndex: 10 },
-  axisTag: { position: "absolute", fontSize: 8.5, fontWeight: "700", letterSpacing: 1.4, zIndex: 20, opacity: 0.75, paddingHorizontal: 4 }, hub: { position: "absolute", width: 200, alignItems: "center", zIndex: 7 }, hubCircle: { width: 68, height: 68, borderRadius: 34, alignItems: "center", justifyContent: "center" }, hubTopic: { backgroundColor: "#FFF4E3", borderWidth: 2, borderColor: "#F0C98A" }, hubPerson: { backgroundColor: "#fff", borderWidth: 3, borderColor: C.green }, hubInitials: { color: "#527044", fontSize: 20, fontWeight: "900" }, hubName: { marginTop: 5, color: "#4A3B22", fontWeight: "800", fontSize: 13.5, lineHeight: 17, textAlign: "center", backgroundColor: "rgba(255,253,250,.94)", borderRadius: 9, paddingHorizontal: 8, paddingVertical: 2, overflow: "hidden" },
+  axisTag: { position: "absolute", fontSize: 8.5, fontWeight: "700", letterSpacing: 1.4, zIndex: 20, opacity: 0.75, paddingHorizontal: 4 }, hub: { position: "absolute", width: 200, alignItems: "center", zIndex: 7 }, hubCircle: { width: 68, height: 68, borderRadius: 34, alignItems: "center", justifyContent: "center" }, hubTopic: { backgroundColor: "#FFF4E3", borderWidth: 2, borderColor: "#F0C98A" }, hubPerson: { backgroundColor: "#fff", borderWidth: 3, borderColor: C.green }, hubInitials: { color: "#527044", fontSize: 20, fontWeight: "900" }, pendingText: { marginTop: 8, color: C.muted, fontSize: 11.5, fontWeight: "600" }, hubName: { marginTop: 5, color: "#4A3B22", fontWeight: "800", fontSize: 13.5, lineHeight: 17, textAlign: "center", backgroundColor: "rgba(255,253,250,.94)", borderRadius: 9, paddingHorizontal: 8, paddingVertical: 2, overflow: "hidden" },
   topicCenter: { position: "absolute", width: 200, alignItems: "center", paddingVertical: 8, paddingHorizontal: 14, borderRadius: 24, backgroundColor: "#FFF7EA", borderWidth: 2, borderColor: "#E9A24A", zIndex: 7 }, topicCenterText: { color: "#4A3B22", fontWeight: "900", fontSize: 14, textAlign: "center" }, photoNode: { position: "absolute", width: 90, height: 95, alignItems: "center", zIndex: 5 }, countBadge: { position: "absolute", right: -9, top: -7, borderRadius: 10, paddingHorizontal: 5, color: "white", borderWidth: 2, borderColor: C.bg, overflow: "hidden", fontSize: 10, fontWeight: "900" }, bubbleLabel: { marginTop: 4, paddingHorizontal: 2, color: "#3B342B", maxWidth: 92, fontSize: 10, fontWeight: "700", textAlign: "center", textShadowColor: "rgba(255,253,248,.95)", textShadowRadius: 4, textShadowOffset: { width: 0, height: 0 } }, extraDot: { position: "absolute", width: 7, height: 7, borderRadius: 4, borderWidth: 1, borderColor: "white", zIndex: 8 },
   sheet: { position: "absolute", bottom: 0, left: 0, right: 0, backgroundColor: C.cream, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 3, elevation: 12, shadowColor: "#382F24", shadowOpacity: .14, shadowRadius: 10, zIndex: 20 }, grabArea: { height: 30, alignItems: "center", justifyContent: "center" }, grabber: { width: 42, height: 5, borderRadius: 4, backgroundColor: "#DED4C4" }, kicker: { color: C.muted, fontFamily: "Georgia", fontSize: 10, letterSpacing: 1.1, fontWeight: "800", marginBottom: 5 }, sheetTitle: { color: C.ink, fontSize: 18, lineHeight: 23, fontWeight: "900", marginBottom: 7 }, summary: { color: "#403930", fontSize: 13, lineHeight: 18, marginTop: 4 }, summaryLabel: { color: "#6F9A57", fontSize: 10, fontWeight: "900", letterSpacing: .8 }, articleHeading: { flexDirection: "row", gap: 10, alignItems: "flex-start" }, headingThumb: { width: 62, height: 62, borderRadius: 12, backgroundColor: "#EAE3D8" },
   leanCard: { borderWidth: 1, borderColor: "#ECE3D3", backgroundColor: "#FBF8F1", borderRadius: 16, padding: 9, marginTop: 9 }, compactLean: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 10 }, swipeMore: { marginTop: 9, color: C.muted, fontSize: 11, fontWeight: "700" }, swipeWhy: { marginTop: 4, color: C.muted, fontSize: 11, fontWeight: "700" }, miniMap: { height: 112, backgroundColor: "#F3EFE6", borderRadius: 11, overflow: "hidden", borderWidth: 1, borderColor: "#E6DCCB" }, miniDotLayer: { position: "absolute", inset: 0 }, miniAxis: { position: "absolute", zIndex: 3, fontSize: 8, letterSpacing: 1, fontWeight: "900" }, thisArticle: { position: "absolute", backgroundColor: "#FFFDFA", color: C.ink, fontSize: 9, fontWeight: "800", paddingHorizontal: 5, borderRadius: 6, zIndex: 4 }, leanTags: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 }, leanTag: { overflow: "hidden", borderRadius: 12, paddingHorizontal: 8, paddingVertical: 5, fontSize: 10.5, fontWeight: "900" }, explanation: { marginTop: 9, padding: 10, borderRadius: 12, color: "#403930", backgroundColor: "#F3EFE6", fontSize: 12, lineHeight: 17 }, explanationTitle: { color: "#9A3C37", fontWeight: "900" },
