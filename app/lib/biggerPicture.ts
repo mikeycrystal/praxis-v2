@@ -95,12 +95,16 @@ async function load(id: string): Promise<BiggerPicture | null> {
     story.set(focus.article_id, focus);
     return [...story.values()];
   };
+  // Cluster only depends on the focus, so fetch it alongside the entity lists (one round fewer).
+  const clusterSize = focus.cluster_size ?? 0;
+  const clusterP: Promise<Coverage | null> | null = focus.cluster_id != null && clusterSize >= 3 && clusterSize <= 150
+    ? get<Coverage>('/v1/graph/cluster/' + focus.cluster_id + '?limit=150').catch(() => null) : null;
   let articles = await coEntityStory(3);
   if (outletsFor(articles).length < 3) articles = await coEntityStory(7);
   let outlets = outletsFor(articles);
   if (outlets.length < 3) return null;
-  if (focus.cluster_id != null && (focus.cluster_size ?? 0) >= 3 && (focus.cluster_size ?? 0) <= 150) {
-    const cluster = await get<Coverage>('/v1/graph/cluster/' + focus.cluster_id + '?limit=150');
+  const cluster: Coverage | null = clusterP ? await clusterP : null;
+  if (cluster) {
     const clusterArticles = [...new Map(cluster.articles.map((article) => [article.article_id, article])).values()];
     const clusterOutlets = outletsFor(clusterArticles);
     const size = cluster.size ?? clusterArticles.length;
