@@ -119,16 +119,21 @@ export const ArticleCard = memo(function ArticleCard({
   // Load while the card is still face up (the deck keeps the next few cards
   // mounted, so they load ahead too): the back is ready by the time it flips
   // instead of waiting ~1-3s on 3 sequential server rounds (Ayuka 11/25).
+  // Flipping asks again, so a load that failed on the way (network blip) retries.
   useEffect(() => {
     if (!biggerPictureEnabled || !isActive) return;
     let cancelled = false;
     void getBiggerPicture(String(article.id)).then((data) => {
       if (cancelled || !data) return;
-      if (data.image) void Image.prefetch(data.image).catch(() => undefined);
       setBiggerPicture({ id: String(article.id), data });
+      try {
+        if (data.image) void Image.prefetch(data.image).catch(() => undefined);
+      } catch {
+        // Prefetch is only a speedup.
+      }
     });
     return () => { cancelled = true; };
-  }, [article.id, biggerPictureEnabled, isActive]);
+  }, [article.id, biggerPictureEnabled, isActive, isFlipped]);
   const [openInsightId, setOpenInsightId] = useState<string | null>(null);
   const [hasImageLoadError, setHasImageLoadError] = useState(false);
   const flipAnim = useRef(new Animated.Value(0)).current;

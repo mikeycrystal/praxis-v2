@@ -135,7 +135,12 @@ async function load(id: string): Promise<BiggerPicture | null> {
 export function getBiggerPicture(id: string) {
   let pending = cache.get(id);
   if (!pending) {
-    pending = load(id).catch(() => null);
+    // A failed request is not remembered, so the next ask retries; a story that
+    // simply has too little coverage (null) is.
+    pending = load(id).catch(() => {
+      cache.delete(id);
+      return null;
+    });
     cache.set(id, pending);
   }
   return pending;
