@@ -12,6 +12,7 @@ import { articleCoordinates, layoutStoryArticles, layoutTopicOutlets, outletDisp
 import type { ArticleMapNode, TopicOutletNode } from "../../lib/biggerPictureLayout";
 import { getSourceLogo } from "../../lib/sourceLogos";
 import { trackEvent } from "../../lib/analytics";
+import { openPublisherArticle } from "../../lib/openPublisherArticle";
 import { DEFAULT_GRAPH_POSITION, DEFAULT_GRAPH_RADIUS } from "../../lib/newsPreferences";
 import { SourcesMap } from "./SourcesMap";
 import { TopicIcon } from "./TopicIcon";
@@ -314,14 +315,24 @@ export function BiggerPictureGraph({ story, articleId, onClose }: { story: Bigge
     popTo(stackRef.current.length - 1);
   }, [onClose, popTo]);
   const close = useCallback(() => onClose(), [onClose]);
+  // Read goes straight to the publisher: the sheet already shows the summary and
+  // the why, so the in-app article screen was a repeat step (Ayuka 11/25).
+  // Falls back to that screen only when there is no publisher link.
   const openArticle = useCallback((article: StoryArticle) => {
     void trackEvent("bigger_picture_read", { article_id: String(article.article_id) });
+    // Graph/cluster rows carry no link; the detail call (~0.1s, often cached) has it.
+    const urlP = article.url ? Promise.resolve(article.url)
+      : loadArticleDetails(article.article_id).then((detail) => detail.url, () => null);
+    void urlP.then((url) => url ? openPublisherArticle(url) : Promise.reject(new Error("no url")))
+      .catch(() => openArticleScreen(article));
+  }, []);
+  const openArticleScreen = (article: StoryArticle) => {
     router.push({ pathname: "/article/[id]", params: {
       id: String(article.article_id), title: article.title, lede: article.meta?.summary ?? "", image_url: article.image_url ?? "", url: article.url ?? "",
       publisher_name: article.publisher ?? "", ts_pub: article.ts_pub ?? "", source_context: "bigger-picture", x: article.x == null ? "" : String(article.x), y: article.y == null ? "" : String(article.y), category: "", topics: "[]",
       x_explanation: article.meta?.x_explanation ?? "", y_explanation: article.meta?.y_explanation ?? "",
     } });
-  }, []);
+  };
   // Patch a pushed level in place once its data lands (no-op if the user already left it).
   const patchLevel = useCallback((id: number, patch: (level: Level) => Level) => {
     const index = stackRef.current.findIndex((level) => level.id === id);
