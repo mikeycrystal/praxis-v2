@@ -102,7 +102,9 @@ async function load(id: string): Promise<BiggerPicture | null> {
   let articles = await coEntityStory(3);
   if (outletsFor(articles).length < 3) articles = await coEntityStory(7);
   let outlets = outletsFor(articles);
-  if (outlets.length < 3) return null;
+  // The story cluster counts too (11/27): about a sixth of feed cards had a
+  // real multi-outlet cluster (Ebola 10 outlets, Black Friday 6) but entity
+  // names too generic to match, and used to bail here before the cluster check.
   const cluster: Coverage | null = clusterP ? await clusterP : null;
   if (cluster) {
     const clusterArticles = [...new Map(cluster.articles.map((article) => [article.article_id, article])).values()];
@@ -113,6 +115,7 @@ async function load(id: string): Promise<BiggerPicture | null> {
       outlets = clusterOutlets;
     }
   }
+  if (outlets.length < 3) return null;
   // Drop articles that only share a name with the story (e.g. a Putin piece about a different event).
   const relevance = storyRelevance(articles.map((a) => ({ article_id: a.article_id, title: a.title })), entities.map((e) => e.name));
   const onStory = articles.filter((a) => a.article_id === focus.article_id || relevance.score(a.title ?? '').onStory);
