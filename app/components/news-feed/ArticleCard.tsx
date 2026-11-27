@@ -83,6 +83,10 @@ interface Props {
   verticalReserve?: number;
   swipeEnabled?: boolean;
   swipeX?: Animated.Value;
+  /** Load the bigger picture before a flip. Defaults to isActive. The main
+   * deck mounts every loaded card with isActive, so it passes this only for
+   * the current card and the next two. */
+  preloadBiggerPicture?: boolean;
 }
 
 export const ArticleCard = memo(function ArticleCard({
@@ -99,6 +103,7 @@ export const ArticleCard = memo(function ArticleCard({
   verticalReserve = 0,
   swipeEnabled = false,
   swipeX: externalSwipeX,
+  preloadBiggerPicture,
 }: Props) {
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const { width: cardWidth, height: cardHeight } = getArticleCardDimensions(
@@ -122,7 +127,10 @@ export const ArticleCard = memo(function ArticleCard({
   // instead of waiting ~1-3s on 3 sequential server rounds (Ayuka 11/25).
   // Flipping asks again, so a load that failed on the way (network blip) retries.
   useEffect(() => {
-    if (!biggerPictureEnabled || !isActive) return;
+    // 11/26: every mounted deck card has isActive, so gating on it alone
+    // loaded the whole feed at once on launch (hundreds of requests), the
+    // phone queued them past the 15s timeout, and the button never showed.
+    if (!biggerPictureEnabled || !(isFlipped || (preloadBiggerPicture ?? isActive))) return;
     let cancelled = false;
     void getBiggerPicture(String(article.id)).then((data) => {
       if (cancelled || !data) return;
@@ -134,7 +142,7 @@ export const ArticleCard = memo(function ArticleCard({
       }
     });
     return () => { cancelled = true; };
-  }, [article.id, biggerPictureEnabled, isActive, isFlipped]);
+  }, [article.id, biggerPictureEnabled, isActive, isFlipped, preloadBiggerPicture]);
   // Diagnostic (11/26, button missing on Ayuka's phone): a flipped card with no
   // button after 3s logs why. Fires at most once per card flip.
   useEffect(() => {

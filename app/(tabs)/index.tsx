@@ -162,6 +162,7 @@ type DeckCardProps = {
   article: Article;
   articleIndex: number;
   isActive: boolean;
+  isNear: boolean;
   isSaved: boolean;
   isDigestCard: boolean;
   visualIndex: SharedValue<number>;
@@ -177,6 +178,7 @@ const DeckCard = memo(function DeckCard({
   article,
   articleIndex,
   isActive,
+  isNear,
   isSaved,
   isDigestCard,
   visualIndex,
@@ -279,6 +281,7 @@ const DeckCard = memo(function DeckCard({
         // The wrapper exclusively owns pointer events. Keeping the heavy card
         // body active avoids rerendering its image/gradient tree at handoff.
         isActive
+        preloadBiggerPicture={isNear}
         isSaved={isSaved}
         onSave={handleSave}
         onShare={handleShare}
@@ -2301,6 +2304,7 @@ export default function FeedScreen() {
                         article={article}
                         articleIndex={articleIndex}
                         isActive={isActive}
+                        isNear={articleIndex >= safeIndex && articleIndex <= safeIndex + 2}
                         isSaved={savedIds.has(article.id)}
                         isDigestCard={isDigestModeVisible && digestArticleIdSet.has(article.id)}
                         visualIndex={visualIndex}
