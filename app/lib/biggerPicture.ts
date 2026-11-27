@@ -132,12 +132,20 @@ async function load(id: string): Promise<BiggerPicture | null> {
   };
 }
 
+// Last outcome per article, for the missing-button diagnostic on the card back.
+const loadOutcome = new Map<string, string>();
+export const bigPictureOutcome = (id: string) => loadOutcome.get(id) ?? (cache.has(id) ? 'pending' : 'never');
+
 export function getBiggerPicture(id: string) {
   let pending = cache.get(id);
   if (!pending) {
     // A failed request is not remembered, so the next ask retries; a story that
     // simply has too little coverage (null) is.
-    pending = load(id).catch(() => {
+    pending = load(id).then((value) => {
+      loadOutcome.set(id, value ? 'ok' : 'thin');
+      return value;
+    }, (error) => {
+      loadOutcome.set(id, 'error: ' + String(error?.message ?? error).slice(0, 80));
       cache.delete(id);
       return null;
     });

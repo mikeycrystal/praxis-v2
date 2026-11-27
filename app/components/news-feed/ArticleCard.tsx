@@ -1,5 +1,6 @@
 import { useBiggerPictureFlag } from '../../hooks/useBiggerPictureFlag';
-import { getBiggerPicture, type BiggerPicture } from '../../lib/biggerPicture';
+import { bigPictureOutcome, getBiggerPicture, type BiggerPicture } from '../../lib/biggerPicture';
+import { trackEvent } from '../../lib/analytics';
 import { BiggerPictureButton } from './BiggerPictureButton';
 import { memo, useEffect, useRef, useState } from 'react';
 import {
@@ -134,6 +135,20 @@ export const ArticleCard = memo(function ArticleCard({
     });
     return () => { cancelled = true; };
   }, [article.id, biggerPictureEnabled, isActive, isFlipped]);
+  // Diagnostic (11/26, button missing on Ayuka's phone): a flipped card with no
+  // button after 3s logs why. Fires at most once per card flip.
+  useEffect(() => {
+    if (!isFlipped || picture) return;
+    const timer = setTimeout(() => {
+      void trackEvent('bigger_picture_missing', {
+        article_id: String(article.id),
+        flag_enabled: biggerPictureEnabled,
+        is_active: isActive,
+        outcome: bigPictureOutcome(String(article.id)),
+      });
+    }, 3000);
+    return () => clearTimeout(timer);
+  }, [isFlipped, picture, article.id, biggerPictureEnabled, isActive]);
   const [openInsightId, setOpenInsightId] = useState<string | null>(null);
   const [hasImageLoadError, setHasImageLoadError] = useState(false);
   const flipAnim = useRef(new Animated.Value(0)).current;

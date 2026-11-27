@@ -53,6 +53,7 @@ export type AnalyticsEventName =
   | 'bigger_picture_tap'
   | 'bigger_picture_toggle'
   | 'bigger_picture_read'
+  | 'bigger_picture_missing'
   | 'bigger_picture_add_topic'
   | 'category_row_tap'
   | 'ui_stall'
