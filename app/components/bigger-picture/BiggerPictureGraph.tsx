@@ -196,6 +196,16 @@ function ArticleMapCard({ article, otherArticles, compact = false }: { article: 
 
 const leanWord = (x: number) => x > 25 ? "Leans right" : x < -25 ? "Leans left" : "Center";
 const typeWord = (y: number) => y > 30 ? "Hard news" : y < -30 ? "Opinion" : "News + opinion";
+const typeSliderWord = (y: number) => y > 30 ? "Mostly hard news" : y < -30 ? "Mostly opinion" : "News + opinion";
+// Summaries arrive cut mid-sentence ("I'm the underdog in this race...."): end on the last whole sentence.
+const wholeSentences = (text: string) => {
+  const t = text.trim();
+  if (/[.!?]["”’)]?$/.test(t) && !/(\.\.\.|…)$/.test(t)) return t;
+  const body = t.replace(/\s*(\.{3,}|…)$/, "");
+  let cut = -1;
+  for (const m of body.matchAll(/[.!?]["”’)]?(?=\s+["“‘(]?[A-Z])/g)) cut = (m.index ?? 0) + m[0].length;
+  return cut >= 60 ? body.slice(0, cut) : t;
+};
 const firstSentence = (text: string) => { const m = text.match(/^.*?[.!?](\s|$)/); return (m ? m[0] : text).trim(); };
 
 // Editorial sheet (Ayuka picked A + C sliders 11/23).
@@ -571,19 +581,17 @@ export function BiggerPictureGraph({ story, articleId, onClose }: { story: Bigge
             </View>
             <TouchableOpacity onPress={toggleSheet}><Text style={styles.edHint}>Swipe up for summary and why it's placed here{articleLevel?.reachedFrom && articleLevel.reachedFrom.count > 1 ? `, ${articleLevel.reachedFrom.count - 1} more from ${outletDisplayName(articleLevel.reachedFrom.outlet)}` : ""}</Text></TouchableOpacity>
           </> : <>
-            {!!currentArticle.meta?.summary && <Text style={styles.edBody}>{currentArticle.meta.summary}</Text>}
+            {!!currentArticle.meta?.summary && <Text style={styles.edBody}>{wholeSentences(currentArticle.meta.summary)}</Text>}
             {currentArticle.x != null || currentArticle.y != null ? <>
-              <Text style={styles.edH}>Why it's placed here</Text>
+              <Text style={styles.edH}>{currentArticle.meta?.x_explanation || currentArticle.meta?.y_explanation ? "Why it's placed here" : "Where it leans"}</Text>
               {currentArticle.x != null ? <>
                 <LeanSlider value={articleCoordinates(currentArticle.x)} left="Left" right="Right" label={leanWord(articleCoordinates(currentArticle.x))} colors={["#4F7CC9", "#D9D2C6", "#C9584F"]} knob={leanColor(articleCoordinates(currentArticle.x))} />
                 {!!currentArticle.meta?.x_explanation && <Text style={styles.edExp}>{currentArticle.meta.x_explanation}</Text>}
               </> : null}
               {currentArticle.y != null ? <>
-                <LeanSlider value={-articleCoordinates(currentArticle.y)} left="Hard news" right="Opinion" label={typeWord(articleCoordinates(currentArticle.y))} colors={["#6F9A5C", "#D9D2C6", "#C9A36A"]} knob="#6F9A5C" />
+                <LeanSlider value={-articleCoordinates(currentArticle.y)} left="News" right="Opinion" label={typeSliderWord(articleCoordinates(currentArticle.y))} colors={["#6F9A5C", "#D9D2C6", "#C9A36A"]} knob="#6F9A5C" />
                 {!!currentArticle.meta?.y_explanation && <Text style={styles.edExp}>{currentArticle.meta.y_explanation}</Text>}
               </> : null}
-              <Text style={styles.edH}>Where it sits</Text>
-              <View style={{ marginTop: 10 }}><MiniLeanMap article={currentArticle} otherArticles={articleGroup} width={Math.round(Math.min(width, 600) - 40)} height={150} /></View>
             </> : null}
             {articleGroup.length > 1 ? <><Text style={styles.edH}>More from {outletDisplayName(currentArticle.publisher ?? "this outlet")}</Text>{articleGroup.filter((item) => item.article_id !== currentArticle.article_id).map((item) => <ArticleRow key={item.article_id} article={item} onPress={() => void enterArticle(item)} />)}</> : null}
           </>}

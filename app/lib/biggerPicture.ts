@@ -35,8 +35,17 @@ export const isPerson = (entity: Entity) =>
   !/\b(country|organization|organisation|agency|company|political party|department|newspaper|network)\b/i.test(entity.description ?? '') &&
   entity.name.trim().split(/\s+/).length >= 2;
 
-export const shortPersonName = (name: string) =>
-  /^Xi\s/i.test(name) ? 'Xi' : name.trim().split(/\s+/).at(-1)!;
+// Last name, keeping particles that belong to it (Chris Van Hollen -> Van Hollen, Charles de Gaulle -> de Gaulle)
+// and skipping suffixes (Martin Luther King Jr. -> King).
+const NAME_PARTICLES = new Set(['van', 'von', 'de', 'da', 'del', 'della', 'der', 'den', 'di', 'du', 'la', 'le', 'al', 'el', 'bin', 'ibn', 'dos', 'das', 'st.', 'ter']);
+export const shortPersonName = (name: string) => {
+  if (/^Xi\s/i.test(name)) return 'Xi';
+  const parts = name.trim().split(/\s+/);
+  while (parts.length > 1 && /^(jr|sr|ii|iii|iv)\.?$/i.test(parts.at(-1)!.replace(/,$/, ''))) parts.pop();
+  let start = parts.length - 1;
+  while (start > 1 && NAME_PARTICLES.has(parts[start - 1].toLowerCase())) start--;
+  return parts.slice(start).join(' ').replace(/,$/, '');
+};
 
 
 // On-story relevance from headlines: the story's own recurring words (minus the people) plus the people's names.

@@ -50,10 +50,7 @@ export function outletDisplayName(publisher: string | null | undefined) {
   return canonical(publisher)?.name ?? publisher.replace(/^the\s+/i, "");
 }
 
-export function shortPersonName(name: string) {
-  if (/^xi\s/i.test(name)) return "Xi";
-  return name.trim().split(/\s+/).at(-1) ?? name;
-}
+export { shortPersonName } from "./biggerPicture";
 
 export type LeanArticle = StoryArticle & { meta?: { summary?: string; x_explanation?: string; y_explanation?: string } };
 export type ArticleMapNode = { article: LeanArticle; x: number; y: number; width: number; height: number; leanX: number; leanY: number; count: number };
