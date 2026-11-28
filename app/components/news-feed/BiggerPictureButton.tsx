@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View, type GestureResponderEvent } from 'react-native';
 import { Image } from 'expo-image';
 import Svg, { Line } from 'react-native-svg';
@@ -18,6 +19,8 @@ export function BiggerPictureButton({ data, articleId, articleImage, stopFlipPro
     ...outlets.map((_, index) => corners[index]),
     ...people.map((_, index) => [46, index === 0 ? 4.64 : 53.94]),
   ];
+  // The map opens from this photo (Ayuka 11/28: "open from that point, not a slide up").
+  const photoRef = useRef<View>(null);
   const subtitle = data.outlets.length + ' outlets' +
     (data.people.length ? ' · ' + data.people.map(shortPersonName).join(', ') : '');
   return (
@@ -29,7 +32,17 @@ export function BiggerPictureButton({ data, articleId, articleImage, stopFlipPro
       onPress={(event) => {
         stopFlipPropagation(event);
         void trackEvent('bigger_picture_open', { article_id: articleId });
-        router.push({ pathname: '/bigger-picture/[id]', params: { id: articleId } } as any);
+        const open = (origin?: { ox: string; oy: string }) =>
+          router.push({ pathname: '/bigger-picture/[id]', params: { id: articleId, ...(origin ?? {}), ...(articleImage ? { img: articleImage } : {}) } } as any);
+        const node = photoRef.current;
+        if (!node) { open(); return; }
+        let done = false;
+        const fallback = setTimeout(() => { if (!done) { done = true; open(); } }, 120);
+        node.measureInWindow((x, y, w, h) => {
+          if (done) return;
+          done = true; clearTimeout(fallback);
+          open(Number.isFinite(x) && Number.isFinite(y) && w > 0 ? { ox: String(Math.round(x + w / 2)), oy: String(Math.round(y + h / 2)) } : undefined);
+        });
       }}
     >
       <View style={s.graph} pointerEvents="none">
@@ -53,7 +66,7 @@ export function BiggerPictureButton({ data, articleId, articleImage, stopFlipPro
         <View style={s.hub}>
           {data.image ? <Image source={{ uri: data.image }} style={s.photo} /> : null}
         </View>
-        <View style={s.article}>
+        <View ref={photoRef} collapsable={false} style={s.article}>
           {articleImage ? <Image source={{ uri: articleImage }} style={s.photo} /> : null}
         </View>
       </View>

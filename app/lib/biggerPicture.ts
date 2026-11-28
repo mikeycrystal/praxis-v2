@@ -167,7 +167,21 @@ const cachedGet = <T,>(key: string, path: string) => {
 };
 export type EntityCoverage = { articles: StoryArticle[]; co_entities: Entity[]; description?: string | null };
 export const loadEntity = (eid: number) => cachedGet<EntityCoverage>(`entity:${eid}`, `/v1/graph/entity/${eid}?recency_days=7&limit=60`);
-export const searchTopicArticles = (name: string) => cachedGet<any>(`topic-articles:${name.toLowerCase()}`, `/v1/articles/search?q=${encodeURIComponent(name)}&limit=40`);
+// Topic taps search the last 2 weeks (the map shows current coverage; the full-corpus
+// search took 2.5-5s per tap). A thin result falls back to all time.
+const topicSearchCount = (result: any) => (Array.isArray(result) ? result : result?.articles ?? []).length;
+export const searchTopicArticles = (name: string) => {
+  const key = `topic-articles:${name.toLowerCase()}`;
+  let pending = keyedCache.get(key);
+  if (!pending) {
+    const q = encodeURIComponent(name);
+    pending = get<any>(`/v1/articles/search?q=${q}&limit=40&recency_days=14`)
+      .then((recent) => topicSearchCount(recent) >= 4 ? recent : get<any>(`/v1/articles/search?q=${q}&limit=40`));
+    pending.catch(() => keyedCache.delete(key));
+    keyedCache.set(key, pending);
+  }
+  return pending;
+};
 export const searchTopicDescription = (name: string) => cachedGet<any>(`topic-description:${name.toLowerCase()}`, `/v1/topics/search?q=${encodeURIComponent(name)}&limit=5`);
 
 export function loadArticleDetails(id: number) {
