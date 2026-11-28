@@ -2304,7 +2304,7 @@ export default function FeedScreen() {
                         article={article}
                         articleIndex={articleIndex}
                         isActive={isActive}
-                        isNear={articleIndex >= safeIndex && articleIndex <= safeIndex + 2}
+                        isNear={articleIndex >= safeIndex && articleIndex <= safeIndex + 1}
                         isSaved={savedIds.has(article.id)}
                         isDigestCard={isDigestModeVisible && digestArticleIdSet.has(article.id)}
                         visualIndex={visualIndex}

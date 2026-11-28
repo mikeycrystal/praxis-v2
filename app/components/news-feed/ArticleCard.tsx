@@ -4,6 +4,7 @@ import { trackEvent } from '../../lib/analytics';
 import { BiggerPictureButton } from './BiggerPictureButton';
 import { memo, useEffect, useRef, useState } from 'react';
 import {
+  InteractionManager,
   View,
   Text,
   StyleSheet,
@@ -132,16 +133,25 @@ export const ArticleCard = memo(function ArticleCard({
     // phone queued them past the 15s timeout, and the button never showed.
     if (!biggerPictureEnabled || !(isFlipped || (preloadBiggerPicture ?? isActive))) return;
     let cancelled = false;
-    void getBiggerPicture(String(article.id)).then((data) => {
-      if (cancelled || !data) return;
-      setBiggerPicture({ id: String(article.id), data });
-      try {
-        if (data.image) void Image.prefetch(data.image).catch(() => undefined);
-      } catch {
-        // Prefetch is only a speedup.
-      }
-    });
-    return () => { cancelled = true; };
+    const run = () => {
+      if (cancelled) return;
+      void getBiggerPicture(String(article.id)).then((data) => {
+        if (cancelled || !data) return;
+        setBiggerPicture({ id: String(article.id), data });
+        try {
+          if (data.image) void Image.prefetch(data.image).catch(() => undefined);
+        } catch {
+          // Prefetch is only a speedup.
+        }
+      });
+    };
+    // 11/28 (Ayuka: "laggy, taps not always responsive"): face-up preloads wait
+    // until the swipe animation has settled, so their network/JSON work and the
+    // card re-render never land mid-gesture. A flipped card loads right away.
+    if (isFlipped) { run(); return () => { cancelled = true; }; }
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const task = InteractionManager.runAfterInteractions(() => { timer = setTimeout(run, 450); });
+    return () => { cancelled = true; task.cancel(); if (timer) clearTimeout(timer); };
   }, [article.id, biggerPictureEnabled, isActive, isFlipped, preloadBiggerPicture]);
   // Diagnostic (11/26, button missing on Ayuka's phone): a flipped card with no
   // button after 3s logs why. Fires at most once per card flip.
