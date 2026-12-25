@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Dimensions, Platform } from 'react-native';
+import { AppState, Dimensions, InteractionManager, Platform } from 'react-native';
 import { supabase } from '../services/supabase';
 
 // Mobile port of card-page/src/lib/analytics.ts. Event names, payload shapes and
@@ -159,9 +159,11 @@ type TrackOverrides = {
   userId?: string | null;
   sessionId?: string | null;
   createSession?: boolean;
+  /** Internal snapshot so queued events retain the route at call time. */
+  path?: string;
 };
 
-export const trackEvent = async (
+const persistTrackEvent = async (
   eventName: AnalyticsEventName,
   properties: Record<string, unknown>,
   overrides: TrackOverrides = {},
@@ -182,8 +184,8 @@ export const trackEvent = async (
       ...properties,
       ...getDeviceContext(),
       event_version: EVENT_VERSION,
-      current_path: currentPath,
-      surface: properties.surface ?? inferSurface(currentPath),
+      current_path: overrides.path ?? currentPath,
+      surface: properties.surface ?? inferSurface(overrides.path ?? currentPath),
       auth_state: userId ? 'authenticated' : 'anonymous',
     });
 
@@ -198,6 +200,89 @@ export const trackEvent = async (
     console.warn('analytics_event_failed', { eventName, error });
   }
 };
+
+type QueuedAnalyticsEvent = {
+  eventName: AnalyticsEventName;
+  properties: Record<string, unknown>;
+  overrides: TrackOverrides;
+  resolve: () => void;
+};
+
+// Auth lookup and request construction can do noticeable work on Hermes. Keep
+// call order in one queue, and start draining after gestures/animations settle.
+// Backgrounding drains immediately so events already queued by the app are
+// submitted before iOS suspends the JS runtime.
+const analyticsQueue: QueuedAnalyticsEvent[] = [];
+let isDrainingAnalyticsQueue = false;
+let analyticsDrainTask: ReturnType<typeof InteractionManager.runAfterInteractions> | null = null;
+
+const drainAnalyticsQueue = async () => {
+  if (isDrainingAnalyticsQueue) return;
+  isDrainingAnalyticsQueue = true;
+  try {
+    while (analyticsQueue.length > 0) {
+      const queued = analyticsQueue.shift()!;
+      try {
+        await persistTrackEvent(queued.eventName, queued.properties, queued.overrides);
+      } finally {
+        queued.resolve();
+      }
+      // While the app is in use, wait for the next quiet moment between events
+      // so a long queue never runs into the middle of the next swipe.
+      if (analyticsQueue.length > 0 && AppState.currentState === 'active') break;
+    }
+  } finally {
+    isDrainingAnalyticsQueue = false;
+    if (analyticsQueue.length > 0) scheduleAnalyticsDrain();
+  }
+};
+
+const scheduleAnalyticsDrain = () => {
+  if (isDrainingAnalyticsQueue || analyticsDrainTask) return;
+  if (AppState.currentState !== 'active') {
+    void drainAnalyticsQueue();
+    return;
+  }
+  analyticsDrainTask = InteractionManager.runAfterInteractions(() => {
+    analyticsDrainTask = null;
+    void drainAnalyticsQueue();
+  });
+};
+
+AppState.addEventListener('change', (state) => {
+  if (state !== 'active') {
+    analyticsDrainTask?.cancel();
+    analyticsDrainTask = null;
+    void drainAnalyticsQueue();
+  } else {
+    scheduleAnalyticsDrain();
+  }
+});
+
+export const trackEvent = (
+  eventName: AnalyticsEventName,
+  properties: Record<string, unknown>,
+  overrides: TrackOverrides = {},
+) => new Promise<void>((resolve) => {
+  if (ARTICLE_EVENTS.has(eventName) && !properties.article_id) {
+    console.warn('analytics_event_validation_failed', { eventName, properties });
+    resolve();
+    return;
+  }
+  // Snapshot route and session at call time: endSession clears the session id
+  // synchronously, so an event drained later must not read the new (null) one.
+  analyticsQueue.push({
+    eventName,
+    properties,
+    overrides: {
+      ...overrides,
+      path: currentPath,
+      sessionId: overrides.sessionId ?? getSessionId(overrides.createSession ?? false),
+    },
+    resolve,
+  });
+  scheduleAnalyticsDrain();
+});
 
 export type ArticleAnalyticsContext = {
   articleId: string;

@@ -908,15 +908,16 @@ export default function FeedScreen() {
   useEffect(() => {
     if (typeof Image.prefetch !== 'function') return;
 
+    const prefetchEnd = Math.min(maxAvailableArticles, safeIndex + STACK_RENDER_COUNT);
     const prefetched = feedArticles
-      .slice(0, maxAvailableArticles)
+      .slice(safeIndex, prefetchEnd)
       .map((article) => article.image_url)
       .filter((value): value is string => Boolean(value));
 
     if (SWIPE_DIAGNOSTICS) {
       console.info('[SwipePerf] prefetch window', {
-        start: 0,
-        end: maxAvailableArticles,
+        start: safeIndex,
+        end: prefetchEnd,
         count: prefetched.length,
         at: Date.now(),
       });
@@ -925,7 +926,7 @@ export default function FeedScreen() {
     prefetched.forEach((uri) => {
       void Image.prefetch(uri).catch(() => {});
     });
-  }, [feedArticles, maxAvailableArticles]);
+  }, [feedArticles, maxAvailableArticles, safeIndex]);
 
   const reloadFeed = useCallback(() => loadFromPreferences({
     activeQuery: preferences.activeQuery,
