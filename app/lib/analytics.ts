@@ -243,10 +243,21 @@ const scheduleAnalyticsDrain = () => {
     void drainAnalyticsQueue();
     return;
   }
-  analyticsDrainTask = InteractionManager.runAfterInteractions(() => {
+  // Safety net: if some animation holds an interaction handle open, events
+  // still go out within 2s instead of waiting for the app to background.
+  let fired = false;
+  const run = () => {
+    if (fired) return;
+    fired = true;
+    clearTimeout(fallback);
     analyticsDrainTask = null;
     void drainAnalyticsQueue();
-  });
+  };
+  const fallback = setTimeout(() => {
+    analyticsDrainTask?.cancel();
+    run();
+  }, 2000);
+  analyticsDrainTask = InteractionManager.runAfterInteractions(run);
 };
 
 AppState.addEventListener('change', (state) => {
